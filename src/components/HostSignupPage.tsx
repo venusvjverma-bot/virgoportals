@@ -11,13 +11,14 @@ import {
   MailCheck,
   MapPin,
   UtensilsCrossed,
+  XCircle,
 } from 'lucide-react';
 import { AuthShell } from '@/components/AuthShell';
 import { Button } from '@/components/ui/Button';
 import { Field } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Notice } from '@/components/ui/Notice';
-import { signUpHost, validateSignup } from '@/lib/hostSignup';
+import { MIN_PASSWORD_LENGTH, signUpHost, validateSignup } from '@/lib/hostSignup';
 import { mascotUrl } from '@/lib/themeAssets';
 
 interface HostSignupPageProps {
@@ -177,6 +178,33 @@ export function HostSignupPage({ onBack }: HostSignupPageProps) {
                 {key === 'restaurantName' ? <>Enter the official name of your <span className="font-semibold text-ink">Restaurant or Hotel</span>.</> : null}
                 {key === 'city' ? <>Enter the city where your <span className="font-semibold text-ink">Restaurant or Hotel</span> is located.</> : null}
               </p>
+              {key === 'password' && values.password.length > 0 ? (
+                <div className="mt-2 space-y-1" aria-live="polite">
+                  <p className={`flex items-center gap-2 text-xs ${values.password.length >= MIN_PASSWORD_LENGTH ? 'text-green-700' : 'text-red-600'}`}>
+                    {values.password.length >= MIN_PASSWORD_LENGTH
+                      ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      : <XCircle className="h-3.5 w-3.5 shrink-0" />}
+                    Minimum 8 characters
+                  </p>
+                  <p className={`flex items-center gap-2 text-xs ${/[^A-Za-z0-9]/.test(values.password) ? 'text-green-700' : 'text-red-600'}`}>
+                    {/[^A-Za-z0-9]/.test(values.password)
+                      ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      : <XCircle className="h-3.5 w-3.5 shrink-0" />}
+                    At least 1 special character
+                  </p>
+                </div>
+              ) : null}
+              {key === 'confirmPassword' && values.confirmPassword.length > 0 ? (
+                <p
+                  className={`mt-2 flex items-center gap-2 text-xs ${values.password === values.confirmPassword ? 'text-green-700' : 'text-red-600'}`}
+                  aria-live="polite"
+                >
+                  {values.password === values.confirmPassword
+                    ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    : <XCircle className="h-3.5 w-3.5 shrink-0" />}
+                  {values.password === values.confirmPassword ? 'Match' : 'Passwords do not match'}
+                </p>
+              ) : null}
             </Field>
             );
           })}
