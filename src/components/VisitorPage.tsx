@@ -156,6 +156,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
   const [chatRestored, setChatRestored] = useState(false);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const chatContentRef = useRef<HTMLDivElement>(null);
   const transcriptRef = useRef<ChatMessage[]>([]);
   const shellRef = useRef<HTMLDivElement>(null);
   const sendingRef = useRef(false);
@@ -360,6 +361,21 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     const node = scrollRef.current;
     if (node) node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' });
   }, [messages, sending]);
+
+  // Keep the visitor chat pinned to the bottom as message content grows,
+  // including cards revealed progressively inside MessageBubble.
+  useEffect(() => {
+    const scrollNode = scrollRef.current;
+    const contentNode = chatContentRef.current;
+    if (!scrollNode || !contentNode) return;
+
+    const observer = new ResizeObserver(() => {
+      scrollNode.scrollTop = scrollNode.scrollHeight;
+    });
+    observer.observe(contentNode);
+
+    return () => observer.disconnect();
+  }, []);
 
   // ── Basket badge animation ──
   useEffect(() => {
@@ -954,7 +970,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
         ref={scrollRef}
         className="relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-soft"
       >
-        <div className="mx-auto max-w-3xl space-y-3.5 px-5 py-4">
+        <div ref={chatContentRef} className="mx-auto max-w-3xl space-y-3.5 px-5 py-4">
           {messages.length === 0 && !showSelector && !sending ? (
             <div className="flex items-center gap-2 text-sm text-ink-muted">
               <Loader2 className="h-4 w-4 animate-spin" />
