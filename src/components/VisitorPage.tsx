@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { AlertTriangle, Layers, Loader2, RotateCcw, Send, ShoppingBasket, Sparkles, UtensilsCrossed } from 'lucide-react';
 import { Notice } from '@/components/ui/Notice';
 import { ItemDetailPanel, type DishSelection } from '@/components/visitor/ItemDetailPanel';
@@ -155,6 +155,17 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
   const [basketBadge, setBasketBadge] = useState(false);
   const [chatRestored, setChatRestored] = useState(false);
   const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [animatedMessageIds, setAnimatedMessageIds] = useState<Set<string>>(() => new Set());
+  const [presentationDependencies, setPresentationDependencies] = useState<Record<string, string>>({});
+  const [completedPresentationIds, setCompletedPresentationIds] = useState<Set<string>>(() => new Set());
+  const handlePresentationComplete = useCallback((id: string) => {
+    setCompletedPresentationIds((previous) => {
+      if (previous.has(id)) return previous;
+      const next = new Set(previous);
+      next.add(id);
+      return next;
+    });
+  }, []);
   const scrollRef = useRef<HTMLDivElement>(null);
   const chatContentRef = useRef<HTMLDivElement>(null);
   const transcriptRef = useRef<ChatMessage[]>([]);
@@ -517,13 +528,21 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
       };
       const newMessages = [...transcriptRef.current, botMessage];
       const followUp = result.followUp?.trim() ?? '';
-      if (followUp && (botMessage.dishes.length > 0 || (botMessage.combos ?? []).length > 0)) {
+      const followUpMessageId =
+        followUp && (botMessage.dishes.length > 0 || (botMessage.combos ?? []).length > 0)
+          ? crypto.randomUUID()
+          : null;
+      if (followUpMessageId) {
         newMessages.push({
-          id: crypto.randomUUID(),
+          id: followUpMessageId,
           role: 'bot',
           text: followUp,
           dishes: [],
         });
+      }
+      setAnimatedMessageIds((previous) => new Set([...previous, botMessage.id, ...(followUpMessageId ? [followUpMessageId] : [])]));
+      if (followUpMessageId) {
+        setPresentationDependencies((previous) => ({ ...previous, [followUpMessageId]: botMessage.id }));
       }
       transcriptRef.current = newMessages;
       setMessages(newMessages);
@@ -599,13 +618,21 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
       };
       const newMessages = [...transcriptRef.current, botMessage];
       const followUp = result.followUp?.trim() ?? '';
-      if (followUp && (botMessage.dishes.length > 0 || (botMessage.combos ?? []).length > 0)) {
+      const followUpMessageId =
+        followUp && (botMessage.dishes.length > 0 || (botMessage.combos ?? []).length > 0)
+          ? crypto.randomUUID()
+          : null;
+      if (followUpMessageId) {
         newMessages.push({
-          id: crypto.randomUUID(),
+          id: followUpMessageId,
           role: 'bot',
           text: followUp,
           dishes: [],
         });
+      }
+      setAnimatedMessageIds((previous) => new Set([...previous, botMessage.id, ...(followUpMessageId ? [followUpMessageId] : [])]));
+      if (followUpMessageId) {
+        setPresentationDependencies((previous) => ({ ...previous, [followUpMessageId]: botMessage.id }));
       }
       transcriptRef.current = newMessages;
       setMessages(newMessages);
@@ -634,6 +661,9 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     transcriptRef.current = [];
     setMessages([]);
     setSuggestions([]);
+    setAnimatedMessageIds(new Set());
+    setPresentationDependencies({});
+    setCompletedPresentationIds(new Set());
     setChatRestored(false);
     if (scopeRef.current) clearChatHistory(scopeRef.current);
     // Language is NOT persisted — selector shows again
@@ -979,9 +1009,21 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
               <Loader2 className="h-4 w-4 animate-spin" />
             </div>
           ) : null}
-          {messages.map((message) => (
-            <MessageBubble key={message.id} message={message} currency={view.currency} onOpen={setSelected} onOpenCombo={setSelectedCombo} />
-          ))}
+          {messages.map((message) => {
+            const dependencyId = presentationDependencies[message.id];
+            if (dependencyId && !completedPresentationIds.has(dependencyId)) return null;
+            return (
+              <MessageBubble
+                key={message.id}
+                message={message}
+                currency={view.currency}
+                onOpen={setSelected}
+                onOpenCombo={setSelectedCombo}
+                animateText={animatedMessageIds.has(message.id)}
+                onPresentationComplete={handlePresentationComplete}
+              />
+            );
+          })}
           {sending ? (
             <div className="flex animate-fade-in justify-start">
               <div className="flex max-w-[92%] items-center gap-2 rounded-2xl bg-white px-4 py-3 text-sm leading-relaxed text-ink shadow-soft ring-1 ring-cream-200 sm:max-w-[80%]">
@@ -1227,6 +1269,8 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
 }
 
 const CARD_REVEAL_DELAY_MS = 250;
+const TEXT_REVEAL_INTERVAL_MS = 20;
+const TEXT_REVEAL_CHARS_PER_TICK = 2;
 
 function TypingDots() {
   return (
@@ -1253,29 +1297,82 @@ function MessageBubble({
   currency,
   onOpen,
   onOpenCombo,
+  animateText,
+  onPresentationComplete,
 }: {
   message: ChatMessage;
   currency: string;
   onOpen: (dish: Dish) => void;
   onOpenCombo: (combo: VisitorCombo) => void;
+  animateText: boolean;
+  onPresentationComplete: (id: string) => void;
 }) {
   const isVisitor = message.role === 'visitor';
+  const [displayedText, setDisplayedText] = useState(animateText ? '' : message.text);
+  const [textComplete, setTextComplete] = useState(!animateText);
   const [revealed, setRevealed] = useState(0);
   const timersRef = useRef<number[]>([]);
+  const completionNotifiedRef = useRef(false);
+  const completionCallbackRef = useRef(onPresentationComplete);
+  completionCallbackRef.current = onPresentationComplete;
+
+  useEffect(() => {
+    if (!animateText) {
+      setDisplayedText(message.text);
+      setTextComplete(true);
+      return;
+    }
+
+    setDisplayedText('');
+    setTextComplete(false);
+    let cursor = 0;
+    const timer = window.setInterval(() => {
+      cursor = Math.min(cursor + TEXT_REVEAL_CHARS_PER_TICK, message.text.length);
+      setDisplayedText(message.text.slice(0, cursor));
+      if (cursor >= message.text.length) {
+        window.clearInterval(timer);
+        setTextComplete(true);
+      }
+    }, TEXT_REVEAL_INTERVAL_MS);
+
+    return () => window.clearInterval(timer);
+  }, [animateText, message.id, message.text]);
 
   useEffect(() => {
     timersRef.current.forEach((t) => window.clearTimeout(t));
     timersRef.current = [];
     const total = message.dishes.length + (message.combos ?? []).length;
-    if (total <= 1) {
-      setRevealed(total);
+
+    if (animateText && !textComplete) {
+      setRevealed(0);
       return;
     }
+
+    const notifyComplete = () => {
+      if (animateText && !completionNotifiedRef.current) {
+        completionNotifiedRef.current = true;
+        completionCallbackRef.current(message.id);
+      }
+    };
+
+    if (total <= 1) {
+      setRevealed(total);
+      if (animateText) {
+        const timer = window.setTimeout(notifyComplete, 0);
+        timersRef.current.push(timer);
+      }
+      return () => {
+        timersRef.current.forEach((t) => window.clearTimeout(t));
+        timersRef.current = [];
+      };
+    }
+
     setRevealed(1);
     for (let i = 1; i < total; i++) {
       const t = window.setTimeout(() => {
         setRevealed(i + 1);
         timersRef.current = timersRef.current.filter((x) => x !== t);
+        if (i === total - 1) notifyComplete();
       }, i * CARD_REVEAL_DELAY_MS);
       timersRef.current.push(t);
     }
@@ -1283,7 +1380,7 @@ function MessageBubble({
       timersRef.current.forEach((t) => window.clearTimeout(t));
       timersRef.current = [];
     };
-  }, [message.id, message.dishes.length, message.combos?.length]);
+  }, [animateText, message.id, message.dishes.length, message.combos?.length, textComplete]);
 
   // Cards are grouped by their saved menu section, then by category within
   // each section (canonical order), preserving the order the backend returned
@@ -1354,7 +1451,7 @@ function MessageBubble({
                 : 'rounded-bl-none bg-[#F6F1EA] text-[#1C1917]'
             )}
           >
-            {isVisitor ? message.text : <AssistantMarkdown text={message.text} />}
+            {isVisitor ? message.text : <AssistantMarkdown text={displayedText} />}
           </div>
         </div>
         {sections.length > 0 || combos.length > 0 ? (
