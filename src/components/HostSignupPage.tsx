@@ -56,6 +56,8 @@ export function HostSignupPage({ onBack }: HostSignupPageProps) {
   const [done, setDone] = useState<DoneState>(null);
   const [submitting, setSubmitting] = useState(false);
   const [showPasswords, setShowPasswords] = useState({ password: false, confirmPassword: false });
+  const passwordRequirementsMet =
+    values.password.length >= MIN_PASSWORD_LENGTH && /[^A-Za-z0-9]/.test(values.password);
 
   function update(key: FieldKey, value: string) {
     setValues((current) => ({ ...current, [key]: value }));
@@ -194,7 +196,7 @@ export function HostSignupPage({ onBack }: HostSignupPageProps) {
                   </p>
                 </div>
               ) : null}
-              {key === 'confirmPassword' && values.confirmPassword.length > 0 ? (
+              {key === 'confirmPassword' && values.confirmPassword.length > 0 && passwordRequirementsMet ? (
                 <p
                   className={`mt-2 flex items-center gap-2 text-xs ${values.password === values.confirmPassword ? 'text-green-700' : 'text-red-600'}`}
                   aria-live="polite"
