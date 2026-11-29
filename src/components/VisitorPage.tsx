@@ -364,7 +364,10 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
 
   // Keep the visitor chat pinned to the bottom as message content grows,
   // including cards revealed progressively inside MessageBubble.
+  // Wait until loading is complete so the chat DOM refs exist before observing.
   useEffect(() => {
+    if (loading) return;
+
     const scrollNode = scrollRef.current;
     const contentNode = chatContentRef.current;
     if (!scrollNode || !contentNode) return;
@@ -375,7 +378,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     observer.observe(contentNode);
 
     return () => observer.disconnect();
-  }, []);
+  }, [loading]);
 
   // ── Basket badge animation ──
   useEffect(() => {
