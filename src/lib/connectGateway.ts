@@ -21,6 +21,13 @@ interface ConnectGatewayResponse {
   onboardingUrl?: string | null;
 }
 
+/** Response contract of the connect-gateway status-synchronization action. */
+interface ConnectSyncResponse {
+  status: string;
+  payoutsEnabled: boolean | null;
+  updatedAt: string | null;
+}
+
 /** Reads the host's own status row — scoped by RLS, no restaurant id is sent. */
 export async function getConnectStatus(): Promise<ConnectAccountStatus> {
   const { data, error } = await supabase
@@ -45,6 +52,20 @@ export async function getConnectStatus(): Promise<ConnectAccountStatus> {
 export async function startConnectOnboarding(): Promise<string | null> {
   const response = await callFunction<ConnectGatewayResponse>('connect-gateway', {});
   return response.onboardingUrl ?? null;
+}
+
+/**
+ * Triggers a real server-side synchronization: the edge function re-fetches
+ * this restaurant's mapped Stripe account and stores the verified status.
+ * Never creates a Stripe account; safe to call repeatedly.
+ */
+export async function syncConnectStatus(): Promise<ConnectAccountStatus> {
+  const response = await callFunction<ConnectSyncResponse>('connect-gateway', { action: 'sync_status' });
+  return {
+    status: response.status as ConnectStatus,
+    payoutsEnabled: response.payoutsEnabled,
+    updatedAt: response.updatedAt,
+  };
 }
 
 /**

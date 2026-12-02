@@ -6,6 +6,7 @@ import {
   consumeConnectParam,
   getConnectStatus,
   startConnectOnboarding,
+  syncConnectStatus,
   type ConnectAccountStatus,
   type ConnectStatus,
 } from '@/lib/connectGateway';
@@ -71,6 +72,7 @@ const STATUS_CONTENT: Record<ConnectStatus, StatusContent> = {
 export function ConnectGatewayView(_props: { restaurant: RestaurantPortal }) {
   const [status, setStatus] = useState<ConnectAccountStatus | null>(null);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [returnedFromStripe, setReturnedFromStripe] = useState(false);
@@ -86,6 +88,20 @@ export function ConnectGatewayView(_props: { restaurant: RestaurantPortal }) {
       setLoading(false);
     }
   }, []);
+
+  const handleSync = useCallback(async () => {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      const verified = await syncConnectStatus();
+      setStatus(verified);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not synchronize with Stripe. Please try again.');
+    } finally {
+      setSyncing(false);
+    }
+  }, [syncing]);
 
   useEffect(() => {
     // Returning from Stripe never proves onboarding finished — show the last
@@ -118,11 +134,11 @@ export function ConnectGatewayView(_props: { restaurant: RestaurantPortal }) {
 
   return (
     <div className="space-y-5">
+      {/* Returning from Stripe never proves completion — verify with Refresh. */}
       {returnedFromStripe ? (
         <Notice tone="info">
-          Welcome back from Stripe. Your connection status below shows the latest verified state — Stripe
-          may still be finishing its review, and the status updates here automatically when Stripe reports
-          the result.
+          Welcome back from Stripe. Click Refresh to verify your latest status with Stripe — returning from
+          the setup pages does not by itself mean onboarding is complete.
         </Notice>
       ) : null}
 
@@ -141,11 +157,16 @@ export function ConnectGatewayView(_props: { restaurant: RestaurantPortal }) {
           </div>
           <button
             type="button"
-            onClick={loadStatus}
-            className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-ink-muted transition-colors hover:bg-cream-50 hover:text-ink"
+            onClick={handleSync}
+            disabled={syncing}
+            className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-ink-muted transition-colors hover:bg-cream-50 hover:text-ink disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
+            {syncing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="h-3.5 w-3.5" />
+            )}
+            {syncing ? 'Syncing…' : 'Refresh'}
           </button>
         </div>
 
@@ -174,8 +195,8 @@ export function ConnectGatewayView(_props: { restaurant: RestaurantPortal }) {
                 <p className="mt-1 text-sm leading-relaxed text-ink-muted">{content.description}</p>
                 {status.status === 'connected' && status.payoutsEnabled === false ? (
                   <p className="mt-2 text-sm text-ink-muted">
-                    Payouts to your bank are not active yet — Stripe will guide you through the remaining
-                    step in its dashboard.
+                    Payouts to your bank are not active yet — continue setup in Stripe or click Refresh to
+                    re-verify the latest payout capability.
                   </p>
                 ) : null}
               </div>

@@ -97,6 +97,129 @@ async function verifyUser(supabase: Db, req: Request): Promise<{ userId: string;
   return { userId: data.user.id, email: data.user.email ?? null };
 }
 
+// ── Status synchronisation (kept identical to connect-webhook) ──────────────
+// The manual refresh and the webhook must derive status from the SAME fields
+// with the SAME rules, so they can never produce conflicting statuses.
+// Mapping rules (in order):
+//   1. past_due non-empty OR disabled_reasons non-empty OR disabled_reason →
+//      'action_required'
+//   2. transfers capability 'active' AND no pending requirement arrays →
+//      'connected'
+//   3. transfers capability 'pending' OR currently_due non-empty →
+//      'pending_verification'
+//   4. transfers capability 'restricted'/'unsupported'/'rejected' →
+//      'action_required'
+//   5. otherwise → null (leave the stored status untouched; never guess)
+
+interface DerivedStatus {
+  status: string | null;
+  payoutsEnabled: boolean | null;
+  disabledReason: string | null;
+  requirements: Record<string, unknown>;
+}
+
+function readArray(v: unknown): string[] {
+  return Array.isArray(v) ? v.map(String) : [];
+}
+
+function deriveStatus(account: Record<string, unknown>): DerivedStatus {
+  const config = (account.configuration ?? {}) as Record<string, unknown>;
+  const recipient = (config.recipient ?? {}) as Record<string, unknown>;
+  const capabilities = (recipient.capabilities ?? {}) as Record<string, unknown>;
+  const balance = (capabilities.stripe_balance ?? {}) as Record<string, unknown>;
+  const transfers = (balance.stripe_transfers ?? {}) as Record<string, unknown>;
+  const capStatus = typeof transfers.status === 'string' ? transfers.status : null;
+  const payouts = (balance.payouts ?? {}) as Record<string, unknown>;
+  const payoutsStatus = typeof payouts.status === 'string' ? payouts.status : null;
+
+  const reqs = (recipient.requirements ?? {}) as Record<string, unknown>;
+  const currentlyDue = readArray(reqs.currently_due);
+  const pastDue = readArray(reqs.past_due);
+  const disabledReasons = readArray(reqs.disabled_reasons);
+  const disabledReason =
+    typeof account.disabled_reason === 'string'
+      ? account.disabled_reason
+      : disabledReasons.length > 0
+        ? disabledReasons.join(', ')
+        : null;
+
+  const requirements: Record<string, unknown> = { capability_status: capStatus };
+  if (payoutsStatus !== null) requirements.payouts_status = payoutsStatus;
+  if (Array.isArray(reqs.currently_due)) requirements.currently_due = currentlyDue;
+  if (Array.isArray(reqs.past_due)) requirements.past_due = pastDue;
+  if (Array.isArray(reqs.disabled_reasons)) requirements.disabled_reasons = disabledReasons;
+
+  let status: string | null = null;
+  if (pastDue.length > 0 || disabledReasons.length > 0 || disabledReason) {
+    status = 'action_required';
+  } else if (capStatus === 'active') {
+    status = 'connected';
+  } else if (capStatus === 'pending' || currentlyDue.length > 0) {
+    status = 'pending_verification';
+  } else if (capStatus === 'restricted' || capStatus === 'unsupported' || capStatus === 'rejected') {
+    status = 'action_required';
+  }
+
+  // Payouts follow the dedicated payouts capability; null when Stripe does not
+  // report one (preserving the existing stored value semantics).
+  const payoutsEnabled =
+    payoutsStatus === 'active' ? true : payoutsStatus === null ? null : false;
+  return { status, payoutsEnabled, disabledReason, requirements };
+}
+
+/** GET a connected account; null when Stripe does not know the id (404). */
+async function fetchStripeAccount(accountId: string): Promise<Record<string, unknown> | null> {
+  const key = Deno.env.get('STRIPE_SECRET_KEY');
+  if (!key) throw new Error('Stripe is not configured.');
+  const response = await fetch(`https://api.stripe.com/v2/core/accounts/${accountId}`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${key}`, 'Stripe-Version': stripeV2Version() },
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    throw new StripeError(`HTTP ${response.status} retrieving account status.`);
+  }
+  return (await response.json()) as Record<string, unknown>;
+}
+
+interface SyncResult {
+  status: string;
+  payoutsEnabled: boolean | null;
+  updatedAt: string | null;
+}
+
+/** Fetches the account from Stripe and persists the verified snapshot. */
+async function syncMappingRow(
+  supabase: Db,
+  restaurantId: string,
+  accountId: string,
+  storedStatus: string,
+): Promise<SyncResult> {
+  const account = await fetchStripeAccount(accountId);
+  if (!account) {
+    throw new StripeError('Stripe does not recognise the connected account for this restaurant.');
+  }
+  const derived = deriveStatus(account);
+  const nextStatus = derived.status ?? storedStatus;
+  const { data: updated, error: updError } = await supabase
+    .from('restaurant_stripe_accounts')
+    .update({
+      onboarding_status: nextStatus,
+      payouts_enabled: derived.payoutsEnabled,
+      disabled_reason: derived.disabledReason,
+      requirements: derived.requirements,
+    })
+    .eq('restaurant_id', restaurantId)
+    .select('onboarding_status, payouts_enabled, updated_at')
+    .maybeSingle();
+  if (updError) throw updError;
+  return {
+    status: (updated?.onboarding_status as string | undefined) ?? nextStatus,
+    payoutsEnabled: (updated?.payouts_enabled as boolean | null | undefined) ?? derived.payoutsEnabled,
+    updatedAt: (updated?.updated_at as string | null | undefined) ?? null,
+  };
+}
+
 // ── Return/refresh URLs for Stripe-hosted onboarding ────────────────────────
 
 function getOrigin(req: Request): string {
@@ -140,6 +263,8 @@ Deno.serve(async (req: Request) => {
     if (restError) throw restError;
     if (!restaurant) return json({ error: 'No restaurant is linked to this account.' }, 403);
 
+    const body = (await req.json().catch(() => ({}))) as { action?: string };
+
     const row = restaurant as { id: string; name: string | null };
 
     const { data: existing, error: mapError } = await supabase
@@ -149,12 +274,38 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
     if (mapError) throw mapError;
 
+    // Manual refresh: re-verify the mapped account directly with Stripe. Only
+    // ever reads the account for THIS restaurant's stored mapping — no account
+    // creation, no browser-supplied ids.
+    if (body.action === 'sync_status') {
+      if (!existing) {
+        return json({ status: 'not_connected', payoutsEnabled: null, updatedAt: null });
+      }
+      const verified = await syncMappingRow(
+        supabase,
+        row.id,
+        (existing as { stripe_account_id: string }).stripe_account_id,
+        (existing as { onboarding_status: string }).onboarding_status,
+      );
+      return json(verified);
+    }
+
     let accountId: string;
     let status: string;
 
     if (existing) {
       accountId = (existing as { stripe_account_id: string }).stripe_account_id;
       status = (existing as { onboarding_status: string }).onboarding_status;
+      // Re-verify with Stripe before deciding whether onboarding is finished:
+      // a stored status can be stale (missed webhook, return from onboarding).
+      // Best-effort — a transient Stripe failure falls back to the stored row.
+      try {
+        const verified = await syncMappingRow(supabase, row.id, accountId, status);
+        status = verified.status;
+      } catch (syncErr) {
+        if (syncErr instanceof StripeError) throw syncErr;
+        console.warn('connect-gateway pre-link sync failed:', syncErr instanceof Error ? syncErr.message : syncErr);
+      }
       if (!canOnboard(status)) {
         return json({ connected: true, status, onboardingUrl: null });
       }
