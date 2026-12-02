@@ -224,10 +224,10 @@ function deriveStatus(account: Record<string, unknown>): DerivedStatus {
   let status: string | null = null;
   if (pastDue.length > 0 || disabledReasons.length > 0 || disabledReason) {
     status = 'action_required';
+  } else if (currentlyDue.length > 0 || capStatus === 'pending') {
+    status = 'pending_verification';
   } else if (capStatus === 'active') {
     status = 'connected';
-  } else if (capStatus === 'pending' || currentlyDue.length > 0) {
-    status = 'pending_verification';
   } else if (capStatus === 'restricted' || capStatus === 'unsupported' || capStatus === 'rejected') {
     status = 'action_required';
   }
