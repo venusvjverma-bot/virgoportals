@@ -11,11 +11,11 @@
     },
     "connect-gateway": {
       "hasChanged": false,
-      "hash": "a241182abb7496842335ee08e9078b1f8bdcd4a62ac1f43f29a6677ad8247eca"
+      "hash": "d8612d318c56fbf96aef82e4e4b3be46852d82c3bc2239396075629639709402"
     },
     "connect-webhook": {
       "hasChanged": false,
-      "hash": "2a01b8a287a205252db51f8e75f172243758e55839bc299784dc5c9456f30caa"
+      "hash": "4e647c225ab5086c1f0b376fd5ea821a263e8101f79656a3fb8b182eea9e8b07"
     },
     "dish-image": {
       "hasChanged": false,
@@ -43,7 +43,7 @@
     },
     "visitor-orders": {
       "hasChanged": false,
-      "hash": "072d6827c90266f5b744ae646e00cb29046b0999aebc181ed3005f27188e1640"
+      "hash": "d28319e6d3893988aad22aa53b92bc98227241321a058cf3464d9f882bd8037a"
     }
   }
 }
