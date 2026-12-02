@@ -98,11 +98,15 @@ const ORDER_COLUMNS =
 
 const ITEM_COLUMNS = 'id, order_id, dish_id, combo_id, name, price_minor, quantity, line_total_minor, serving_label, removed_ingredients, additional_request, selections, variant_name, variant_additional_minor, add_ons';
 
+// Unpaid online orders (payment_pending) are internal until Stripe verifies the
+// payment; they surface here once paid, because the UPDATE to 'paid' triggers
+// the Orders view's realtime refetch and the order then arrives with its alert.
 export async function listOrders(restaurantId: string): Promise<Order[]> {
   const { data, error } = await supabase
     .from('orders')
     .select(ORDER_COLUMNS)
     .eq('restaurant_id', restaurantId)
+    .neq('payment_status', 'payment_pending')
     .order('created_at', { ascending: false });
   if (error) throw error;
 
@@ -131,6 +135,7 @@ export async function getOrder(orderId: string): Promise<Order | null> {
     .from('orders')
     .select(ORDER_COLUMNS)
     .eq('id', orderId)
+    .neq('payment_status', 'payment_pending')
     .maybeSingle();
   if (error) throw error;
   if (!data) return null;
