@@ -175,7 +175,7 @@ async function fetchStripeAccount(accountId: string): Promise<Record<string, unk
   // include parameter — without it the derivation would see no capabilities and
   // never leave the stored status.
   const response = await fetch(
-    `https://api.stripe.com/v2/core/accounts/${accountId}?include[]=configuration.recipient&include[]=requirements`,
+    `https://api.stripe.com/v2/core/accounts/${accountId}?include[0]=configuration.recipient&include[1]=requirements`,
     {
       method: 'GET',
       headers: { Authorization: `Bearer ${key}`, 'Stripe-Version': stripeV2Version() },
@@ -304,13 +304,17 @@ Deno.serve(async (req: Request) => {
       status = (existing as { onboarding_status: string }).onboarding_status;
       // Re-verify with Stripe before deciding whether onboarding is finished:
       // a stored status can be stale (missed webhook, return from onboarding).
-      // Best-effort — a transient Stripe failure falls back to the stored row.
+      // Best-effort verification only — a Stripe failure here must never block
+      // the onboarding link itself (that was the pre-verification regression
+      // where a failed GET aborted the whole setup-button request).
       try {
         const verified = await syncMappingRow(supabase, row.id, accountId, status);
         status = verified.status;
       } catch (syncErr) {
-        if (syncErr instanceof StripeError) throw syncErr;
-        console.warn('connect-gateway pre-link sync failed:', syncErr instanceof Error ? syncErr.message : syncErr);
+        console.warn(
+          'connect-gateway pre-link sync failed (continuing):',
+          syncErr instanceof Error ? syncErr.message : syncErr,
+        );
       }
       if (!canOnboard(status)) {
         return json({ connected: true, status, onboardingUrl: null });

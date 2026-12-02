@@ -48,7 +48,7 @@ async function stripeV2Get(path: string): Promise<Record<string, unknown> | null
   // via include — without them status derivation cannot see capabilities.
   const include =
     path.startsWith('/v2/core/accounts/')
-      ? '?include[]=configuration.recipient&include[]=requirements'
+      ? '?include[0]=configuration.recipient&include[1]=requirements'
       : '';
   const response = await fetch(`https://api.stripe.com${path}${include}`, {
     method: 'GET',
