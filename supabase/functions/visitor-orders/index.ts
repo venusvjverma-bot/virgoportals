@@ -210,23 +210,45 @@ interface OrderRefRow {
   total_minor: number;
   currency: string;
   stripe_checkout_session_id?: string | null;
+  resource_type?: string;
+  department_id?: string | null;
+  event_id?: string | null;
 }
 
-function getReturnBase(req: Request): string {
+/** Builds the visitor portal URL the browser returns to after Stripe.
+ * Cross-origin Referer is stripped to its origin by the browser, so the
+ * visitor's resource context (department/event/restaurant) can never be
+ * recovered from it — instead it is rebuilt from the order row itself, so a
+ * successful payment always lands back on the same visitor portal, never on
+ * a bare origin (which would show the host dashboard or the login page). */
+function buildReturnBase(req: Request, order: OrderRefRow): string {
+  let origin = req.headers.get('Origin');
+  let pathname = '/';
   const referer = req.headers.get('Referer');
   if (referer) {
     try {
       const url = new URL(referer);
-      url.searchParams.delete('pay');
-      url.searchParams.delete('order');
-      return `${url.origin}${url.pathname}${url.searchParams.toString() ? `?${url.searchParams}` : ''}`;
+      origin = origin ?? url.origin;
+      pathname = url.pathname || '/';
     } catch {
       // fall through
     }
   }
-  const origin = req.headers.get('Origin');
-  if (origin) return origin;
-  return Deno.env.get('CONNECT_RETURN_ORIGIN') ?? new URL(req.url).origin;
+  if (!origin) origin = Deno.env.get('CONNECT_RETURN_ORIGIN') ?? new URL(req.url).origin;
+  const resourceType = order.resource_type ?? 'restaurant';
+  const resourceId =
+    resourceType === 'department'
+      ? order.department_id
+      : resourceType === 'event'
+        ? order.event_id
+        : order.restaurant_id;
+  const params = new URLSearchParams();
+  if (resourceId) {
+    params.set('resource', resourceId);
+    params.set('type', resourceType);
+  }
+  const query = params.toString();
+  return `${origin}${pathname}${query ? `?${query}` : ''}`;
 }
 
 async function stripeV1Post(
@@ -328,8 +350,9 @@ async function createCheckoutSession(
 async function ensurePendingPaymentSession(
   supabase: Db,
   order: OrderRefRow,
-  base: string,
+  req: Request,
 ): Promise<{ url?: string; paid?: boolean; error?: string }> {
+  const base = buildReturnBase(req, order);
   const account = await getConnectedAccount(supabase, order.restaurant_id);
   if (!account || account.onboarding_status !== 'connected') {
     return { error: 'Online payment is not available for this restaurant yet. Please pay the staff instead.' };
@@ -629,7 +652,7 @@ Deno.serve(async (req: Request) => {
       // ── Idempotency check: if an order already exists with this key, return it ──
       const { data: existing } = await supabase
         .from('orders')
-        .select('id, restaurant_id, order_number, status, payment_status, total_minor, subtotal_minor, tip_option, tip_minor, currency, item_count, created_at, restaurant_name, resource_name, resource_type, mobile_number, service_type, service_location, service_charge_minor, stripe_checkout_session_id')
+        .select('id, restaurant_id, order_number, status, payment_status, total_minor, subtotal_minor, tip_option, tip_minor, currency, item_count, created_at, restaurant_name, resource_name, resource_type, department_id, event_id, mobile_number, service_type, service_location, service_charge_minor, stripe_checkout_session_id')
         .eq('idempotency_key', idempotencyKey)
         .maybeSingle();
 
@@ -688,7 +711,7 @@ Deno.serve(async (req: Request) => {
           const pay = await ensurePendingPaymentSession(
             supabase,
             existing as unknown as OrderRefRow,
-            getReturnBase(req),
+            req,
           );
           if (pay.error) return json({ error: pay.error }, 400);
           if (pay.paid) {
@@ -1130,7 +1153,7 @@ Deno.serve(async (req: Request) => {
           item_count: itemCount,
           mobile_number: mobileNumber,
         })
-        .select('id, restaurant_id, order_number, status, payment_status, total_minor, subtotal_minor, tip_option, tip_minor, currency, item_count, created_at, restaurant_name, resource_name, resource_type, mobile_number, service_type, service_location, service_charge_minor')
+        .select('id, restaurant_id, order_number, status, payment_status, total_minor, subtotal_minor, tip_option, tip_minor, currency, item_count, created_at, restaurant_name, resource_name, resource_type, department_id, event_id, mobile_number, service_type, service_location, service_charge_minor')
         .single();
 
       if (orderError) {
@@ -1139,7 +1162,7 @@ Deno.serve(async (req: Request) => {
         if (orderError.code === '23505') {
           const { data: raced } = await supabase
             .from('orders')
-            .select('id, restaurant_id, order_number, status, payment_status, total_minor, subtotal_minor, tip_option, tip_minor, currency, item_count, created_at, restaurant_name, resource_name, resource_type, mobile_number, service_type, service_location, service_charge_minor')
+            .select('id, restaurant_id, order_number, status, payment_status, total_minor, subtotal_minor, tip_option, tip_minor, currency, item_count, created_at, restaurant_name, resource_name, resource_type, department_id, event_id, mobile_number, service_type, service_location, service_charge_minor')
             .eq('idempotency_key', idempotencyKey)
             .maybeSingle();
           if (raced) {
@@ -1215,7 +1238,7 @@ Deno.serve(async (req: Request) => {
         const pay = await ensurePendingPaymentSession(
           supabase,
           order as unknown as OrderRefRow,
-          getReturnBase(req),
+          req,
         );
         if (pay.error) return json({ error: pay.error }, 400);
         if (pay.paid) {
