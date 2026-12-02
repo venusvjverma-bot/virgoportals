@@ -171,10 +171,16 @@ function deriveStatus(account: Record<string, unknown>): DerivedStatus {
 async function fetchStripeAccount(accountId: string): Promise<Record<string, unknown> | null> {
   const key = Deno.env.get('STRIPE_SECRET_KEY');
   if (!key) throw new Error('Stripe is not configured.');
-  const response = await fetch(`https://api.stripe.com/v2/core/accounts/${accountId}`, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${key}`, 'Stripe-Version': stripeV2Version() },
-  });
+  // Accounts v2 omits configuration.* and requirements unless requested via the
+  // include parameter — without it the derivation would see no capabilities and
+  // never leave the stored status.
+  const response = await fetch(
+    `https://api.stripe.com/v2/core/accounts/${accountId}?include[]=configuration.recipient&include[]=requirements`,
+    {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${key}`, 'Stripe-Version': stripeV2Version() },
+    },
+  );
   if (response.status === 404) return null;
   if (!response.ok) {
     throw new StripeError(`HTTP ${response.status} retrieving account status.`);

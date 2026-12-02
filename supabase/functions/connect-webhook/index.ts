@@ -44,7 +44,13 @@ function stripeV2Version(): string {
 async function stripeV2Get(path: string): Promise<Record<string, unknown> | null> {
   const key = Deno.env.get('STRIPE_SECRET_KEY');
   if (!key) throw new Error('Stripe is not configured.');
-  const response = await fetch(`https://api.stripe.com${path}`, {
+  // Accounts v2 omits configuration.recipient and requirements unless requested
+  // via include — without them status derivation cannot see capabilities.
+  const include =
+    path.startsWith('/v2/core/accounts/')
+      ? '?include[]=configuration.recipient&include[]=requirements'
+      : '';
+  const response = await fetch(`https://api.stripe.com${path}${include}`, {
     method: 'GET',
     headers: { Authorization: `Bearer ${key}`, 'Stripe-Version': stripeV2Version() },
   });
