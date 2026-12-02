@@ -47,6 +47,9 @@ function drawReceipt(doc: jsPDF, order: ReceiptTicketData): number {
   const right = margin + contentW;
   const created = new Date(order.createdAt);
   const payToStaff = order.paymentStatus === 'pay_to_staff';
+  const paidOnline = order.paymentStatus === 'paid';
+  const paymentMethod = payToStaff ? 'Pay to Staff' : 'Online Payment';
+  const paymentState = paidOnline ? 'PAID' : payToStaff ? 'NOT PAID' : 'PENDING';
   let y = 6;
 
   const sep = () => {
@@ -177,11 +180,10 @@ function drawReceipt(doc: jsPDF, order: ReceiptTicketData): number {
   // Payment info
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
-  const method = payToStaff ? 'Pay to Staff' : 'Test Payment';
-  doc.text(`Payment method: ${method}`, margin, y);
+  doc.text(`Payment method: ${paymentMethod}`, margin, y);
   y += 4.5;
   doc.setFont('helvetica', 'bold');
-  doc.text('Payment status: NOT PAID', margin, y);
+  doc.text(`Payment status: ${paymentState}`, margin, y);
   y += 4.5;
   doc.setFont('helvetica', 'normal');
   doc.text(`Mobile: ${order.mobileNumber ?? 'Not provided'}`, margin, y);
