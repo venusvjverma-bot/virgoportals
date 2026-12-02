@@ -5,7 +5,7 @@
 - Virgo Portals Web App: restaurant menu portal web app with an admin dashboard.
 - Admin Dashboard manages hosts, AI model integrations, default bot settings, and usage metrics.
 - Host Dashboard lets individual hosts customize their AI Assistant behavior.
-- Visitor Checkout handles department and event orders; Host Subscription Checkout is separate and out of scope for recent work.
+- Visitor Checkout handles department and event orders; Host Subscription Checkout is separate and out of scope.
 
 ## Brand personality & voice
 
@@ -16,28 +16,25 @@
 
 - React + Vite + Tailwind CSS + lucide-react icons; `@/` path alias maps to `src/`.
 - Admin and Host dashboards share consistent layout/styling conventions.
-- Host Department and Event navigation strip contains exactly: Details | Menu | Bot | QR | Theme | Printer. No basket, reset, or other action icons belong here.
-- Established edit/save interaction pattern (reusable): read-only display → "Edit prompt" enters editing mode → "Save changes" (with saving indicator) / "Cancel" actions → unsaved-changes confirmation dialog on discard → "Saved" success indicator + error message on failure → "Reset changes" restores last saved value.
-- "Use admin default" action belongs to the Host Dashboard only; intentionally omitted from Admin "Default bot text" section.
-- Stripe Hosted Checkout is used for visitor payments; it cannot be visually customized with custom buttons. Stripe native Back arrow relies on `cancel_url`.
+- Host Department and Event navigation strip contains exactly: Details | Menu | Bot | QR | Theme | Printer. No action icons belong here.
+- Established edit/save interaction pattern (reusable): read-only display → Edit → Save (with indicator) / Cancel → unsaved-changes confirmation → success/error indicators → Reset changes restores last saved value.
+- "Use admin default" action belongs to the Host Dashboard only; omitted from Admin "Default bot text" section.
+- Stripe Hosted Checkout is used for visitor payments; cannot be visually customized.
 
 ## Decisions, constraints & rationale
 
-- Removed ShoppingBasket and RotateCcw icons from Host Department and Event navigation strip; restored strip to original six navigation buttons only.
-- Navigation strips must remain navigation-only; action controls should live in their appropriate sections, not mixed into nav bars.
-- Admin "Default bot text" section mirrors Host "AI Assistant System Prompt" edit/save behavior, including read-only initial state, Edit/Save/Cancel, unsaved-changes confirmation, success/error indicators, and existing Reset changes.
-- Saves persist via existing admin storage path (`adminSaveBotText`); storage logic intentionally untouched.
-- New-host default prompt provisioning and host customisation flows are out of scope and unchanged.
-- Stripe Hosted Checkout finding: cannot inject custom HTML/Cancel button into Stripe's hosted page; native Back arrow + `cancel_url` is the only cancel mechanism available without changing payment architecture.
-- Visitor Checkout state: basket persists via browser storage; mobile number, serving selection, tip, and other checkout fields are held in temporary component state and do not survive a full Stripe redirect/reload.
-- Existing idempotency key prevents duplicate orders; returning and resubmitting reuses the pending order/session.
-- Approved direction (pending user approval): keep Stripe Hosted Checkout as-is; add visitor checkout draft persistence (save entered fields before redirect, restore on `cancel_url` return). Frontend-only changes; no Stripe settings, payment logic, webhook, or database changes.
-- Alternative (not recommended): replace Hosted Checkout with Embedded Checkout or custom Stripe form to get a visible custom Cancel button — substantially larger scope, changes payment architecture.
+- Navigation strips must remain navigation-only; action controls live in their sections, not nav bars (ShoppingBasket/RotateCcw removed from Host Department/Event strip).
+- Admin "Default bot text" mirrors Host "AI Assistant System Prompt" edit/save behavior; saves via existing `adminSaveBotText` storage path, storage logic untouched.
+- New-host default prompt provisioning and host customisation flows unchanged.
+- Stripe cancel flow (investigated, awaiting approval): `cancel_url` already returns with `?pay=cancel&order=<id>`; current return logic treats cancellation as failed payment with "Back to basket". Approved direction: detect `pay=cancel`, clear return state, open `CheckoutView` via `setOverlay('checkout')` so visitors return directly to the checkout screen (mobile/table fields), not the basket. Acceptable for checkout fields to reset; basket restores from browser storage. Frontend-only; `cancel_url`, payment methods, order creation, idempotency, webhook, verification, transfer logic all unchanged.
+- Custom Cancel button inside Stripe hosted page remains impossible without replacing Hosted Checkout (not recommended).
+- Visitor basket persists via browser storage; checkout fields (mobile, serving selection, tip) are component state only and may be lost on Stripe redirect — user has explicitly accepted field loss for the cancel path, so checkout draft persistence is no longer required.
+- Existing idempotency key prevents duplicate orders; pending order/session is safe on cancel.
 
 ## Open questions & assumptions
 
-- Assumes `adminSaveBotText` and Host system-prompt save handlers remain stable; future refactors should preserve the shared edit/save pattern contract.
-- No explicit design tokens/theme details provided yet; current styling is inherited from existing dashboard components.
-- Future feature additions to navigation strips should be confirmed before adding icons — user does not want unexpected controls in nav bars.
-- Implementation of checkout-draft restoration awaiting user approval; exact fields to persist (mobile, serving type/location, tip, etc.) need confirmation during implementation.
-- Whether restoring draft state on `cancel_url` return should auto-reopen the checkout screen or require a user gesture is unresolved.
+- Assumes `adminSaveBotText` and Host system-prompt save handlers remain stable; preserve the shared edit/save pattern contract.
+- No explicit design tokens/theme details; styling inherited from existing dashboard components.
+- Confirm before adding any future icons to navigation strips.
+- Awaiting user approval for the one-branch `pay=cancel` visitor return-flow change; no code modified or deployed yet.
+- Earlier draft-persistence idea superseded by user's acceptance of field loss on cancel.
