@@ -629,7 +629,7 @@ Deno.serve(async (req: Request) => {
       // ── Idempotency check: if an order already exists with this key, return it ──
       const { data: existing } = await supabase
         .from('orders')
-        .select('id, order_number, status, payment_status, total_minor, subtotal_minor, tip_option, tip_minor, currency, item_count, created_at, restaurant_name, resource_name, resource_type, mobile_number, service_type, service_location, service_charge_minor, stripe_checkout_session_id')
+        .select('id, restaurant_id, order_number, status, payment_status, total_minor, subtotal_minor, tip_option, tip_minor, currency, item_count, created_at, restaurant_name, resource_name, resource_type, mobile_number, service_type, service_location, service_charge_minor, stripe_checkout_session_id')
         .eq('idempotency_key', idempotencyKey)
         .maybeSingle();
 
@@ -1130,7 +1130,7 @@ Deno.serve(async (req: Request) => {
           item_count: itemCount,
           mobile_number: mobileNumber,
         })
-        .select('id, order_number, status, payment_status, total_minor, subtotal_minor, tip_option, tip_minor, currency, item_count, created_at, restaurant_name, resource_name, resource_type, mobile_number, service_type, service_location, service_charge_minor')
+        .select('id, restaurant_id, order_number, status, payment_status, total_minor, subtotal_minor, tip_option, tip_minor, currency, item_count, created_at, restaurant_name, resource_name, resource_type, mobile_number, service_type, service_location, service_charge_minor')
         .single();
 
       if (orderError) {
@@ -1139,7 +1139,7 @@ Deno.serve(async (req: Request) => {
         if (orderError.code === '23505') {
           const { data: raced } = await supabase
             .from('orders')
-            .select('id, order_number, status, payment_status, total_minor, subtotal_minor, tip_option, tip_minor, currency, item_count, created_at, restaurant_name, resource_name, resource_type, mobile_number, service_type, service_location, service_charge_minor')
+            .select('id, restaurant_id, order_number, status, payment_status, total_minor, subtotal_minor, tip_option, tip_minor, currency, item_count, created_at, restaurant_name, resource_name, resource_type, mobile_number, service_type, service_location, service_charge_minor')
             .eq('idempotency_key', idempotencyKey)
             .maybeSingle();
           if (raced) {
