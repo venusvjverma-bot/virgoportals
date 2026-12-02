@@ -265,16 +265,25 @@ async function getConnectedAccount(
   supabase: Db,
   restaurantId: string,
 ): Promise<{ stripe_account_id: string; onboarding_status: string } | null> {
-  const { data, error } = await supabase
-    .from('restaurant_stripe_accounts')
-    .select('stripe_account_id, onboarding_status')
-    .eq('restaurant_id', restaurantId)
-    .maybeSingle();
-  if (error) {
-    console.error('visitor-orders: failed to load restaurant Stripe account mapping:', error);
-    throw new Error('Could not verify the restaurant payment connection. Please try again.');
+  // A transient database failure here must not break live checkouts for a
+  // correctly connected restaurant — retry briefly before surfacing an error.
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) {
+      await new Promise((resolve) => setTimeout(resolve, 150 * attempt));
+    }
+    const { data, error } = await supabase
+      .from('restaurant_stripe_accounts')
+      .select('stripe_account_id, onboarding_status')
+      .eq('restaurant_id', restaurantId)
+      .maybeSingle();
+    if (!error) {
+      return (data as { stripe_account_id: string; onboarding_status: string } | null) ?? null;
+    }
+    lastError = error;
   }
-  return (data as { stripe_account_id: string; onboarding_status: string } | null) ?? null;
+  console.error('visitor-orders: failed to load restaurant Stripe account mapping:', lastError);
+  throw new Error('Could not verify the restaurant payment connection. Please try again.');
 }
 
 /** Creates the hosted Checkout Session for a pending order and stores its id. */
