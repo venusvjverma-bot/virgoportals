@@ -265,11 +265,15 @@ async function getConnectedAccount(
   supabase: Db,
   restaurantId: string,
 ): Promise<{ stripe_account_id: string; onboarding_status: string } | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('restaurant_stripe_accounts')
     .select('stripe_account_id, onboarding_status')
     .eq('restaurant_id', restaurantId)
     .maybeSingle();
+  if (error) {
+    console.error('visitor-orders: failed to load restaurant Stripe account mapping:', error);
+    throw new Error('Could not verify the restaurant payment connection. Please try again.');
+  }
   return (data as { stripe_account_id: string; onboarding_status: string } | null) ?? null;
 }
 
@@ -318,7 +322,7 @@ async function ensurePendingPaymentSession(
   base: string,
 ): Promise<{ url?: string; paid?: boolean; error?: string }> {
   const account = await getConnectedAccount(supabase, order.restaurant_id);
-  if (!account || account.onboarding_status === 'not_connected' || account.onboarding_status === 'setup_required') {
+  if (!account || account.onboarding_status !== 'connected') {
     return { error: 'Online payment is not available for this restaurant yet. Please pay the staff instead.' };
   }
   if (order.stripe_checkout_session_id) {
@@ -386,8 +390,8 @@ async function finalizeVerifiedPayment(
   }
 
   const account = await getConnectedAccount(supabase, order.restaurant_id);
-  if (!account) {
-    return { paid: false, pending: true, message: 'The restaurant is not connected to a payment account yet. Please check again shortly.' };
+  if (!account || account.onboarding_status !== 'connected') {
+    return { paid: false, pending: true, message: 'Payment received, but the restaurant payment account is not ready to receive the transfer. Please check again shortly.' };
   }
   const transfer = await stripeV1Post('/v1/transfers', {
     amount: String(order.total_minor),
@@ -1063,6 +1067,15 @@ Deno.serve(async (req: Request) => {
       }
       const subtotalMinor = totalMinor;
       const finalTotalMinor = subtotalMinor + tipResult.tipMinor + serviceChargeMinor;
+
+      // Check online-payment readiness before inserting an order. The later
+      // session check repeats this guard in case the account status changes.
+      if (body.paymentMethod === 'pay_online') {
+        const account = await getConnectedAccount(supabase, restaurantId);
+        if (!account || account.onboarding_status !== 'connected') {
+          return json({ error: 'Online payment is not available for this restaurant yet. Please pay the staff instead.' }, 400);
+        }
+      }
 
       // ── Generate unique order number ──
       let orderNumber = '';
