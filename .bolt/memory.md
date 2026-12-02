@@ -23,18 +23,19 @@
 
 ## Decisions, constraints & rationale
 
-- Navigation strips must remain navigation-only; action controls live in their sections, not nav bars (ShoppingBasket/RotateCcw removed from Host Department/Event strip).
+- Navigation strips must remain navigation-only; action controls live in their sections, not nav bars.
 - Admin "Default bot text" mirrors Host "AI Assistant System Prompt" edit/save behavior; saves via existing `adminSaveBotText` storage path, storage logic untouched.
-- New-host default prompt provisioning and host customisation flows unchanged.
-- Stripe cancel flow (investigated, awaiting approval): `cancel_url` already returns with `?pay=cancel&order=<id>`; current return logic treats cancellation as failed payment with "Back to basket". Approved direction: detect `pay=cancel`, clear return state, open `CheckoutView` via `setOverlay('checkout')` so visitors return directly to the checkout screen (mobile/table fields), not the basket. Acceptable for checkout fields to reset; basket restores from browser storage. Frontend-only; `cancel_url`, payment methods, order creation, idempotency, webhook, verification, transfer logic all unchanged.
-- Custom Cancel button inside Stripe hosted page remains impossible without replacing Hosted Checkout (not recommended).
-- Visitor basket persists via browser storage; checkout fields (mobile, serving selection, tip) are component state only and may be lost on Stripe redirect — user has explicitly accepted field loss for the cancel path, so checkout draft persistence is no longer required.
-- Existing idempotency key prevents duplicate orders; pending order/session is safe on cancel.
+- Stripe cancel flow (approved): detect `pay=cancel` in return URL, clear return state, open `CheckoutView` via `setOverlay('checkout')` so visitors return to the checkout screen, not the basket. Frontend-only; cancel_url, payment methods, order creation, idempotency, webhook, verification all unchanged.
+- Custom Cancel button inside Stripe hosted page is impossible without replacing Hosted Checkout (not recommended).
+- Visitor basket persists via browser storage; checkout fields are component state only — user explicitly accepted field loss on cancel path.
+- Dish image generation (Host Dashboard): provider is Atlas Cloud, model `openai/gpt-image-2.5-sunburst/text-to-image`, endpoint `https://api.atlascloud.ai/api/v1/model/generateImage`, configured via admin `model_settings`. Request body follows OpenAI Images API parameter set (`model`, `prompt`, `n`, `size`, `quality`, `background`, `output_format`, `b64_json`).
+- Per user request, dish image generation changed to `quality: 'low'` (was medium) and `output_format: 'jpeg'` (was png); dimensions 1024x1024, prompt builder, background `auto`, and all else unchanged. File changed: `supabase/functions/dish-image/index.ts` (deployed). Companion change in same function: storage saves `.jpeg`/`image/jpeg` to match actual bytes.
+- Verified against Atlas Cloud docs: quality tiers low/medium/high/xhigh/max; formats png/jpeg/webp. User principle: same provider/model/endpoint, no new providers, no unrelated changes; stop and explain if a requested setting is unsupported.
 
 ## Open questions & assumptions
 
 - Assumes `adminSaveBotText` and Host system-prompt save handlers remain stable; preserve the shared edit/save pattern contract.
 - No explicit design tokens/theme details; styling inherited from existing dashboard components.
 - Confirm before adding any future icons to navigation strips.
-- Awaiting user approval for the one-branch `pay=cancel` visitor return-flow change; no code modified or deployed yet.
-- Earlier draft-persistence idea superseded by user's acceptance of field loss on cancel.
+- No test generations were run for the JPEG/low-quality change; visual output quality unverified.
+- Admin-configured provider/model could change at runtime via `model_settings` — parameter validity was verified for the current configuration only.
