@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { AlertTriangle, Layers, Loader2, RotateCcw, Send, ShoppingBasket, Sparkles, UtensilsCrossed } from 'lucide-react';
+import { AlertTriangle, AlertCircle, Layers, Loader2, RotateCcw, Send, ShoppingBasket, Sparkles, UtensilsCrossed } from 'lucide-react';
 import { Notice } from '@/components/ui/Notice';
 import { ItemDetailPanel, type DishSelection } from '@/components/visitor/ItemDetailPanel';
 import { ComboDetailPanel, type ComboSubmission } from '@/components/visitor/ComboDetailPanel';
@@ -12,6 +12,8 @@ import { Button } from '@/components/ui/Button';
 import { ChatCardButton } from '@/components/visitor/ChatCardButton';
 import { CheckoutView, type ConfirmedOrder } from '@/components/visitor/CheckoutView';
 import { OrderConfirmation } from '@/components/visitor/OrderConfirmation';
+import { clearReturnContext } from '@/lib/paymentReturn';
+import { verifyOnlinePayment } from '@/lib/orders';
 import { basketLineKey, unitPriceWithExtras } from '@/lib/basketLine';
 import { departmentAvailability, nextOpeningLabel } from '@/lib/departmentAvailability';
 import { callFunction } from '@/lib/functions';
@@ -152,6 +154,11 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
   const [combos, setCombos] = useState<VisitorCombo[]>([]);
   const [selectedCombo, setSelectedCombo] = useState<VisitorCombo | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<ConfirmedOrder | null>(null);
+  const [payReturn, setPayReturn] = useState<
+    | { state: 'verifying' }
+    | { state: 'failed'; message: string | null }
+    | null
+  >(null);
   const [basketBadge, setBasketBadge] = useState(false);
   const [chatRestored, setChatRestored] = useState(false);
   const [suggestions, setSuggestions] = useState<string[]>([]);
@@ -873,6 +880,64 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     setBasket([]);
   }
 
+  // ── Stripe Checkout return handling ──
+  // After paying on Stripe's hosted page the visitor lands back here with
+  // ?pay=return|cancel&order=<id>. The URL is never treated as proof of
+  // payment: the backend re-checks the session with Stripe and only a
+  // verified paid session produces the confirmation screen.
+  useEffect(() => {
+    if (loading || !view) return;
+    const params = new URLSearchParams(window.location.search);
+    const pay = params.get('pay');
+    if (!pay) return;
+    const orderId = params.get('order');
+    params.delete('pay');
+    params.delete('order');
+    const query = params.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
+    if (pay !== 'return' || !orderId) {
+      clearReturnContext();
+      setPayReturn({ state: 'failed', message: 'Payment was not completed. Your order has not been placed — you can safely try again.' });
+      return;
+    }
+    setPayReturn({ state: 'verifying' });
+    let cancelled = false;
+    let timer: number | null = null;
+    const attempt = (retriesLeft: number) => {
+      verifyOnlinePayment(orderId)
+        .then((check) => {
+          if (cancelled) return;
+          if (check.paid) {
+            clearReturnContext();
+            setPayReturn(null);
+            handleCheckoutConfirmed(check as ConfirmedOrder);
+          } else if (check.pending && retriesLeft > 0) {
+            // Payment not confirmed yet (the webhook may still be in flight):
+            // poll a few times before giving up.
+            timer = window.setTimeout(() => attempt(retriesLeft - 1), 3000);
+          } else if (check.pending) {
+            setPayReturn({
+              state: 'failed',
+              message: 'Your payment is still being confirmed. If you were charged, the restaurant will confirm your order shortly — you will not be charged twice.',
+            });
+          } else {
+            clearReturnContext();
+            setPayReturn({ state: 'failed', message: check.message ?? 'Payment was not completed. Your order has not been placed — you can safely try again.' });
+          }
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setPayReturn({ state: 'failed', message: 'We could not verify your payment right now. If you were charged, the restaurant will confirm your order shortly.' });
+        });
+    };
+    attempt(5);
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, view]);
+
   const basketCount = basket.reduce((sum, item) => sum + item.quantity, 0);
 
   // ── Checkout availability (manual status first, then schedule) ──
@@ -890,6 +955,45 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
         <div className="flex items-center gap-3 text-sm text-ink-muted">
           <Loader2 className="h-5 w-5 animate-spin text-olive-600" />
           Loading menu…
+        </div>
+      </div>
+    );
+  }
+
+  if (payReturn?.state === 'verifying') {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-cream-100 px-5">
+        <div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-7 text-center shadow-soft ring-1 ring-cream-200">
+          <Loader2 className="mx-auto h-6 w-6 animate-spin text-olive-600" />
+          <h1 className="font-display text-xl font-semibold text-ink">Verifying your payment…</h1>
+          <p className="text-sm leading-relaxed text-ink-muted">
+            One moment — we&apos;re confirming your payment with the bank. Please keep this page open.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (payReturn?.state === 'failed') {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-cream-100 px-5">
+        <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-7 text-center shadow-soft ring-1 ring-cream-200">
+          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-error-50 text-error-600">
+            <AlertCircle className="h-6 w-6" />
+          </span>
+          <h1 className="font-display text-xl font-semibold text-ink">Payment not completed</h1>
+          <Notice tone="error" className="text-left">
+            {payReturn.message ?? 'Payment was not completed.'}
+          </Notice>
+          <Button
+            variant="primary"
+            onClick={() => {
+              setPayReturn(null);
+              setOverlay('basket');
+            }}
+          >
+            Back to basket
+          </Button>
         </div>
       </div>
     );

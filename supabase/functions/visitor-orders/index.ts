@@ -46,8 +46,9 @@ interface ServiceInput {
 }
 
 interface OrderPayload {
-  action: 'create' | 'status';
+  action: 'create' | 'status' | 'payment_status';
   idempotencyKey: string;
+  paymentMethod?: string;
   tip?: TipInput;
   restaurantId: string;
   resourceId?: string;
@@ -185,6 +186,370 @@ function resolveTip(
   return { error: 'Invalid tip option.' };
 }
 
+// ─── Online payment (Stripe Checkout + transfer to the connected account) ───
+// The restaurant's connected account uses the Recipient configuration
+// (Accounts v2): it receives funds via transfers from the platform balance,
+// NOT via direct charges. So the charge is taken on the platform account
+// through a hosted Stripe Checkout Session, and after Stripe VERIFIES the
+// payment the amount is transferred to the restaurant's account. Connected
+// accounts are never created here; the account id is resolved server-side
+// from the restaurant_stripe_accounts mapping, never from the browser.
+// The browser redirect is never treated as proof of payment: the order is
+// marked paid only after the Checkout Session is re-fetched from Stripe and
+// its amount, currency and payment status are validated server-side.
+
+type Db = ReturnType<typeof createClient>;
+
+interface OrderRefRow {
+  id: string;
+  restaurant_id: string;
+  order_number: string;
+  restaurant_name: string;
+  resource_name: string | null;
+  payment_status: string;
+  total_minor: number;
+  currency: string;
+  stripe_checkout_session_id?: string | null;
+}
+
+function getReturnBase(req: Request): string {
+  const referer = req.headers.get('Referer');
+  if (referer) {
+    try {
+      const url = new URL(referer);
+      url.searchParams.delete('pay');
+      url.searchParams.delete('order');
+      return `${url.origin}${url.pathname}${url.searchParams.toString() ? `?${url.searchParams}` : ''}`;
+    } catch {
+      // fall through
+    }
+  }
+  const origin = req.headers.get('Origin');
+  if (origin) return origin;
+  return Deno.env.get('CONNECT_RETURN_ORIGIN') ?? new URL(req.url).origin;
+}
+
+async function stripeV1Post(
+  path: string,
+  params: Record<string, string>,
+  idempotencyKey?: string,
+): Promise<{ ok: boolean; data: Record<string, unknown> | null }> {
+  const key = Deno.env.get('STRIPE_SECRET_KEY');
+  if (!key) throw new Error('Stripe is not configured.');
+  const response = await fetch(`https://api.stripe.com${path}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${key}`,
+      'Stripe-Version': '2024-04-10',
+      'Content-Type': 'application/x-www-form-urlencoded',
+      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+    },
+    body: new URLSearchParams(params).toString(),
+  });
+  const data = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  return { ok: response.ok, data };
+}
+
+async function stripeV1Get(path: string): Promise<{ ok: boolean; data: Record<string, unknown> | null }> {
+  const key = Deno.env.get('STRIPE_SECRET_KEY');
+  if (!key) throw new Error('Stripe is not configured.');
+  const response = await fetch(`https://api.stripe.com${path}`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${key}`, 'Stripe-Version': '2024-04-10' },
+  });
+  const data = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  return { ok: response.ok, data };
+}
+
+async function getConnectedAccount(
+  supabase: Db,
+  restaurantId: string,
+): Promise<{ stripe_account_id: string; onboarding_status: string } | null> {
+  const { data } = await supabase
+    .from('restaurant_stripe_accounts')
+    .select('stripe_account_id, onboarding_status')
+    .eq('restaurant_id', restaurantId)
+    .maybeSingle();
+  return (data as { stripe_account_id: string; onboarding_status: string } | null) ?? null;
+}
+
+/** Creates the hosted Checkout Session for a pending order and stores its id. */
+async function createCheckoutSession(
+  supabase: Db,
+  order: OrderRefRow,
+  base: string,
+  idempotencyKey: string,
+): Promise<string> {
+  const sep = base.includes('?') ? '&' : '?';
+  const result = await stripeV1Post('/v1/checkout/sessions', {
+    mode: 'payment',
+    success_url: `${base}${sep}pay=return&order=${order.id}`,
+    cancel_url: `${base}${sep}pay=cancel&order=${order.id}`,
+    client_reference_id: order.id,
+    'metadata[order_id]': order.id,
+    'metadata[restaurant_id]': order.restaurant_id,
+    'payment_intent_data[description]': `${order.restaurant_name} order ${order.order_number}`,
+    'payment_intent_data[metadata][order_id]': order.id,
+    'line_items[0][quantity]': '1',
+    'line_items[0][price_data][currency]': order.currency.toLowerCase(),
+    'line_items[0][price_data][unit_amount]': String(order.total_minor),
+    'line_items[0][price_data][product_data][name]': order.resource_name
+      ? `${order.restaurant_name} — ${order.resource_name}`
+      : `${order.restaurant_name} — Order`,
+  }, idempotencyKey);
+  const session = result.data ?? {};
+  if (!result.ok || typeof session.id !== 'string' || typeof session.url !== 'string') {
+    throw new Error('Could not start the online payment. Please try again.');
+  }
+  await supabase
+    .from('orders')
+    .update({ stripe_checkout_session_id: session.id })
+    .eq('id', order.id)
+    .eq('payment_status', 'payment_pending');
+  return session.url;
+}
+
+/** Ensures a pending order has a usable Checkout Session; returns its URL.
+ * Replays reuse the stored session; an expired one is replaced via a stable
+ * retry idempotency key, so retries can never duplicate sessions or orders. */
+async function ensurePendingPaymentSession(
+  supabase: Db,
+  order: OrderRefRow,
+  base: string,
+): Promise<{ url?: string; paid?: boolean; error?: string }> {
+  const account = await getConnectedAccount(supabase, order.restaurant_id);
+  if (!account || account.onboarding_status === 'not_connected' || account.onboarding_status === 'setup_required') {
+    return { error: 'Online payment is not available for this restaurant yet. Please pay the staff instead.' };
+  }
+  if (order.stripe_checkout_session_id) {
+    const res = await stripeV1Get(`/v1/checkout/sessions/${order.stripe_checkout_session_id}`);
+    const session = res.data ?? {};
+    if (res.ok && typeof session.id === 'string') {
+      if (session.payment_status === 'paid') {
+        const outcome = await finalizeVerifiedPayment(supabase, order.id);
+        if (outcome.paid) return { paid: true };
+        return { paid: false, error: outcome.message ?? 'Payment needs verification. Please check again shortly.' };
+      }
+      if (session.status === 'open' && typeof session.url === 'string') {
+        return { url: session.url };
+      }
+    }
+    return { url: await createCheckoutSession(supabase, order, base, `order-checkout-retry-${order.id}`) };
+  }
+  return { url: await createCheckoutSession(supabase, order, base, `order-checkout-${order.id}`) };
+}
+
+/**
+ * Server-side payment verification and finalization. Re-fetches the Checkout
+ * Session from Stripe (never trusting the browser), validates amount,
+ * currency and order association, transfers the funds to the restaurant's
+ * connected account (idempotency key prevents double transfers across
+ * webhook retries and concurrent verifications), then flips
+ * payment_pending → paid with a guarded update. Duplicate, delayed and
+ * out-of-order verifications all converge to the same single paid state.
+ */
+async function finalizeVerifiedPayment(
+  supabase: Db,
+  orderId: string,
+): Promise<{ paid: boolean; pending?: boolean; message?: string | null }> {
+  const { data: orderRow } = await supabase
+    .from('orders')
+    .select('id, restaurant_id, department_id, order_number, restaurant_name, resource_name, status, payment_status, total_minor, currency, stripe_checkout_session_id')
+    .eq('id', orderId)
+    .maybeSingle();
+  const order = orderRow as OrderRefRow | null;
+  if (!order) return { paid: false, pending: false, message: 'Order not found.' };
+  if (order.payment_status === 'paid') return { paid: true };
+  if (order.payment_status !== 'payment_pending') {
+    return { paid: false, pending: false, message: 'This order is not awaiting online payment.' };
+  }
+  if (!order.stripe_checkout_session_id) {
+    return { paid: false, pending: true, message: null };
+  }
+
+  const res = await stripeV1Get(`/v1/checkout/sessions/${order.stripe_checkout_session_id}`);
+  const session = res.data ?? {};
+  if (!res.ok || typeof session.id !== 'string') {
+    return { paid: false, pending: true, message: 'Could not reach the payment provider. Please check again shortly.' };
+  }
+  const paymentStatus = typeof session.payment_status === 'string' ? session.payment_status : null;
+  const amountTotal = typeof session.amount_total === 'number' ? session.amount_total : null;
+  const sessionCurrency = typeof session.currency === 'string' ? session.currency : null;
+  if (paymentStatus !== 'paid') {
+    if (session.status === 'expired') {
+      return { paid: false, pending: false, message: 'The payment session expired. Please review your order and try again.' };
+    }
+    return { paid: false, pending: true, message: null };
+  }
+  if (amountTotal !== order.total_minor || sessionCurrency !== order.currency.toLowerCase()) {
+    return { paid: false, pending: false, message: 'The payment amount does not match this order. Please contact the restaurant.' };
+  }
+
+  const account = await getConnectedAccount(supabase, order.restaurant_id);
+  if (!account) {
+    return { paid: false, pending: true, message: 'The restaurant is not connected to a payment account yet. Please check again shortly.' };
+  }
+  const transfer = await stripeV1Post('/v1/transfers', {
+    amount: String(order.total_minor),
+    currency: order.currency.toLowerCase(),
+    destination: account.stripe_account_id,
+    description: `Order ${order.order_number}`,
+    'metadata[order_id]': order.id,
+    'metadata[restaurant_id]': order.restaurant_id,
+  }, `order-transfer-${order.id}`);
+  if (!transfer.ok) {
+    return { paid: false, pending: true, message: 'Payment received — finalizing the transfer to the restaurant. Please check again shortly.' };
+  }
+
+  const { data: updated, error: updError } = await supabase
+    .from('orders')
+    .update({ payment_status: 'paid' })
+    .eq('id', order.id)
+    .eq('payment_status', 'payment_pending')
+    .eq('stripe_checkout_session_id', order.stripe_checkout_session_id)
+    .select('id')
+    .maybeSingle();
+  if (updError) {
+    return { paid: false, pending: true, message: 'Finalizing the order. Please check again shortly.' };
+  }
+  if (updated) {
+    // Online orders only reach the kitchen ticket queue after verified payment.
+    await enqueueDepartmentTicket(supabase, order.id);
+  }
+  return { paid: true };
+}
+
+interface OrderItemSnapRow {
+  name: string;
+  price_minor: number;
+  quantity: number;
+  line_total_minor: number;
+  serving_label: string | null;
+  variant_name: string | null;
+  removed_ingredients: string;
+  add_ons: { name: string; price_minor: number }[] | null;
+}
+
+/** Builds the customer-facing confirmation payload for a verified paid order. */
+async function buildConfirmedPayload(supabase: Db, orderId: string): Promise<Record<string, unknown> | null> {
+  const { data: order } = await supabase
+    .from('orders')
+    .select('id, order_number, status, subtotal_minor, tip_option, tip_minor, service_type, service_location, service_charge_minor, total_minor, currency, item_count, created_at, restaurant_name, resource_name, resource_type, mobile_number')
+    .eq('id', orderId)
+    .maybeSingle();
+  const o = order as Record<string, unknown> | null;
+  if (!o) return null;
+  const { data: items } = await supabase
+    .from('order_items')
+    .select('name, price_minor, quantity, line_total_minor, serving_label, variant_name, removed_ingredients, add_ons')
+    .eq('order_id', orderId)
+    .order('created_at', { ascending: true });
+  return {
+    orderId: o.id,
+    orderNumber: o.order_number,
+    status: o.status,
+    paymentStatus: 'paid',
+    serviceType: o.service_type,
+    serviceLocation: o.service_location,
+    serviceChargeMinor: o.service_charge_minor ?? 0,
+    subtotalMinor: o.subtotal_minor,
+    tipOption: o.tip_option,
+    tipMinor: o.tip_minor,
+    totalMinor: o.total_minor,
+    currency: o.currency,
+    itemCount: o.item_count,
+    createdAt: o.created_at,
+    restaurantName: o.restaurant_name,
+    resourceName: o.resource_name,
+    resourceType: o.resource_type,
+    mobileNumber: o.mobile_number ?? '',
+    items: ((items ?? []) as OrderItemSnapRow[]).map((i) => ({
+      name: i.name,
+      priceMinor: i.price_minor,
+      quantity: i.quantity,
+      lineTotalMinor: i.line_total_minor,
+      servingLabel: i.serving_label,
+      variantName: i.variant_name,
+      removedIngredients: i.removed_ingredients,
+      addOns: (i.add_ons ?? []).map((a) => ({ name: a.name, priceMinor: a.price_minor })),
+    })),
+  };
+}
+
+/** Action handler for the returning browser's verification poll. */
+async function verifyOnlinePayment(supabase: Db, orderId: string): Promise<Record<string, unknown>> {
+  const outcome = await finalizeVerifiedPayment(supabase, orderId);
+  if (outcome.paid) {
+    const payload = await buildConfirmedPayload(supabase, orderId);
+    if (payload) return { paid: true, pending: false, ...payload };
+    return { paid: true, pending: false };
+  }
+  return { paid: false, pending: outcome.pending ?? true, message: outcome.message ?? null };
+}
+
+/** Prints the department kitchen ticket — for online orders this runs only
+ * after verified payment, so the kitchen never prepares an unpaid order. */
+async function enqueueDepartmentTicket(supabase: Db, orderId: string): Promise<void> {
+  const { data: order } = await supabase
+    .from('orders')
+    .select('id, order_number, status, payment_status, tip_minor, service_type, service_location, service_charge_minor, total_minor, currency, created_at, restaurant_name, resource_name, resource_type, mobile_number, department_id, restaurant_id')
+    .eq('id', orderId)
+    .maybeSingle();
+  const o = order as Record<string, unknown> | null;
+  if (!o || typeof o.department_id !== 'string' || !o.department_id) return;
+  const { data: deptPrinter } = await supabase
+    .from('departments')
+    .select('printer_enabled, printer_name, printer_connection, printer_ip, printer_port')
+    .eq('id', o.department_id)
+    .maybeSingle();
+  const printer = deptPrinter as Record<string, unknown> | null;
+  if (!printer?.printer_enabled || !printer.printer_ip) return;
+  const { data: items } = await supabase
+    .from('order_items')
+    .select('name, price_minor, quantity, line_total_minor, serving_label, variant_name, removed_ingredients, add_ons')
+    .eq('order_id', orderId)
+    .order('created_at', { ascending: true });
+  await supabase.from('print_jobs').insert({
+    order_id: o.id,
+    department_id: o.department_id,
+    restaurant_id: o.restaurant_id,
+    printer: {
+      name: printer.printer_name ?? 'Printer',
+      connection: printer.printer_connection ?? 'lan',
+      ip: printer.printer_ip,
+      port: printer.printer_port ?? 9100,
+      paperWidthMm: 80,
+    },
+    ticket: {
+      orderId: o.id,
+      orderNumber: o.order_number,
+      status: o.status,
+      paymentStatus: o.payment_status,
+      tipMinor: o.tip_minor,
+      serviceType: o.service_type,
+      serviceLocation: o.service_location,
+      serviceChargeMinor: o.service_charge_minor,
+      totalMinor: o.total_minor,
+      currency: o.currency,
+      createdAt: o.created_at,
+      restaurantName: o.restaurant_name,
+      resourceName: o.resource_name,
+      resourceType: o.resource_type,
+      mobileNumber: o.mobile_number,
+      items: ((items ?? []) as unknown as Record<string, unknown>[]).map((i) => ({
+        name: i.name,
+        priceMinor: i.price_minor,
+        quantity: i.quantity,
+        lineTotalMinor: i.line_total_minor,
+        servingLabel: (i.serving_label as string | null) ?? null,
+        variantName: (i.variant_name as string | null) ?? null,
+        removedIngredients: (i.removed_ingredients as string) ?? '',
+        addOns: ((i.add_ons as { name: string; price_minor: number }[] | null) ?? []).map((a) => ({ name: a.name, priceMinor: a.price_minor })),
+      })),
+    },
+  });
+}
+
 interface ResourceRow {
   resource_name: string;
   resource_type: string;
@@ -232,7 +597,7 @@ Deno.serve(async (req: Request) => {
       if (body.paymentMethod !== 'pay_to_staff' && body.paymentMethod !== 'pay_online') {
         return json({ error: 'Please choose a payment method.' }, 400);
       }
-      const paymentStatus = body.paymentMethod === 'pay_to_staff' ? 'pay_to_staff' : 'test_unpaid';
+      const paymentStatus = body.paymentMethod === 'pay_to_staff' ? 'pay_to_staff' : 'payment_pending';
 
       // Validate quantities
       for (const item of items) {
@@ -251,7 +616,7 @@ Deno.serve(async (req: Request) => {
       // ── Idempotency check: if an order already exists with this key, return it ──
       const { data: existing } = await supabase
         .from('orders')
-        .select('id, order_number, status, payment_status, total_minor, subtotal_minor, tip_option, tip_minor, currency, item_count, created_at, restaurant_name, resource_name, resource_type, mobile_number, service_type, service_location, service_charge_minor')
+        .select('id, order_number, status, payment_status, total_minor, subtotal_minor, tip_option, tip_minor, currency, item_count, created_at, restaurant_name, resource_name, resource_type, mobile_number, service_type, service_location, service_charge_minor, stripe_checkout_session_id')
         .eq('idempotency_key', idempotencyKey)
         .maybeSingle();
 
@@ -263,7 +628,7 @@ Deno.serve(async (req: Request) => {
           .eq('order_id', existing.id)
           .order('created_at', { ascending: true });
 
-        return json({
+        const replay = {
           orderId: existing.id,
           orderNumber: existing.order_number,
           status: existing.status,
@@ -293,7 +658,33 @@ Deno.serve(async (req: Request) => {
             addOns: (i.add_ons ?? []).map((a) => ({ name: a.name, priceMinor: a.price_minor })),
           })),
           idempotent: true,
-        });
+        };
+        // Visitor switched to Pay to Staff while an online payment was still
+        // pending: the unpaid pending order simply becomes a staff-paid order.
+        if (existing.payment_status === 'payment_pending' && body.paymentMethod === 'pay_to_staff') {
+          await supabase
+            .from('orders')
+            .update({ payment_status: 'pay_to_staff' })
+            .eq('id', existing.id)
+            .eq('payment_status', 'payment_pending');
+          return json({ ...replay, paymentStatus: 'pay_to_staff' });
+        }
+        // Retry of an online payment: reuse the same order and session —
+        // never create a second order.
+        if (existing.payment_status === 'payment_pending' && body.paymentMethod === 'pay_online') {
+          const pay = await ensurePendingPaymentSession(
+            supabase,
+            existing as unknown as OrderRefRow,
+            getReturnBase(req),
+          );
+          if (pay.error) return json({ error: pay.error }, 400);
+          if (pay.paid) {
+            const payload = await buildConfirmedPayload(supabase, existing.id);
+            if (payload) return json(payload);
+          }
+          return json({ ...replay, checkoutUrl: pay.url });
+        }
+        return json(replay);
       }
 
       // ── Verify restaurant exists and is Active ──
@@ -796,8 +1187,25 @@ Deno.serve(async (req: Request) => {
 
       if (itemsError) throw itemsError;
 
+      // ── Online payment: start the hosted Stripe Checkout Session ──
+      let checkoutUrl: string | null = null;
+      if (body.paymentMethod === 'pay_online') {
+        const pay = await ensurePendingPaymentSession(
+          supabase,
+          order as unknown as OrderRefRow,
+          getReturnBase(req),
+        );
+        if (pay.error) return json({ error: pay.error }, 400);
+        if (pay.paid) {
+          const payload = await buildConfirmedPayload(supabase, order!.id);
+          if (payload) return json(payload);
+        }
+        checkoutUrl = pay.url ?? null;
+      }
+
       // ── Enqueue department ticket for the local print agent (best effort) ──
-      if (departmentId) {
+      // Online orders print only after verified payment (see finalizeVerifiedPayment).
+      if (departmentId && body.paymentMethod !== 'pay_online') {
         const { data: deptPrinter } = await supabase
           .from('departments')
           .select('printer_enabled, printer_name, printer_connection, printer_ip, printer_port')
@@ -885,6 +1293,7 @@ Deno.serve(async (req: Request) => {
           variantName: i.variant_name,
           removedIngredients: i.removed_ingredients,
         })),
+        checkoutUrl: checkoutUrl ?? undefined,
         idempotent: false,
       });
     }
@@ -939,6 +1348,12 @@ Deno.serve(async (req: Request) => {
       }
 
       return json({ success: true });
+    }
+
+    // ─── Action: verify an online payment (called when the visitor returns) ───
+    if (body.action === 'payment_status') {
+      if (!body.orderId) return json({ error: 'Missing order.' }, 400);
+      return json(await verifyOnlinePayment(supabase, body.orderId));
     }
 
     return json({ error: 'Unknown action.' }, 400);

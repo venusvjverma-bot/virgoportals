@@ -164,8 +164,15 @@ interface CreateOrderResult {
   resourceType: string;
   mobileNumber: string;
   items: { name: string; priceMinor: number; quantity: number; lineTotalMinor: number; servingLabel: string | null; variantName: string | null; removedIngredients: string; addOns: { name: string; priceMinor: number }[] }[];
+  checkoutUrl?: string;
   idempotent: boolean;
 }
+
+export type OnlinePaymentCheck = {
+  paid: boolean;
+  pending: boolean;
+  message?: string | null;
+} & Partial<CreateOrderResult>;
 
 export type OrderLineInput =
   | { dishId: string; quantity: number; servingOptionId?: string | null; variantId?: string | null; addOnIds?: string[]; removedIngredientIds?: string[]; additionalRequest?: string | null }
@@ -197,6 +204,13 @@ export async function createOrder(params: {
     tip: params.tip,
     paymentMethod: params.paymentMethod,
     service: params.service,
+  });
+}
+
+export async function verifyOnlinePayment(orderId: string): Promise<OnlinePaymentCheck> {
+  return callFunction<OnlinePaymentCheck>('visitor-orders', {
+    action: 'payment_status',
+    orderId,
   });
 }
 
@@ -294,7 +308,10 @@ export function orderScopeTitle(order: Order, departments: Department[], events:
 }
 
 export function paymentLabel(paymentStatus: string): string {
-  return paymentStatus === 'pay_to_staff' ? 'Pay to Staff — Not Paid' : 'Test Payment — Not Paid';
+  if (paymentStatus === 'pay_to_staff') return 'Pay to Staff — Not Paid';
+  if (paymentStatus === 'payment_pending') return 'Online — Awaiting Payment';
+  if (paymentStatus === 'paid') return 'Paid Online';
+  return 'Test Payment — Not Paid';
 }
 
 export type PrintJobStatus = 'pending' | 'printing' | 'printed' | 'failed';

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, Loader2, AlertCircle, Search, ChevronDown } from 'lucide-react';
+import { ArrowLeft, Check, Loader2, AlertCircle, Search, ChevronDown, Lock } from 'lucide-react';
 import { parsePhoneNumberFromString } from 'libphonenumber-js';
 import { cn } from '@/lib/cn';
 import { basketLineKey } from '@/lib/basketLine';
 import { createOrder } from '@/lib/orders';
+import { persistReturnContext, readReturnContext, clearReturnContext, type CheckoutReturnContext } from '@/lib/paymentReturn';
 import { ComboSelectionLines } from '@/components/visitor/ComboSelectionLines';
 import { formatMinor, parsePriceToMinor, formatPriceInput } from '@/lib/currency';
 import { computeTipMinor } from '@/lib/tip';
@@ -138,6 +139,7 @@ export function CheckoutView({
   onConfirmed,
 }: CheckoutViewProps) {
   const [submitting, setSubmitting] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [selectedCountry, setSelectedCountry] = useState<Country>(COUNTRIES[0]);
@@ -162,6 +164,17 @@ export function CheckoutView({
   const mobileSectionRef = useRef<HTMLDivElement | null>(null);
   const submitSectionRef = useRef<HTMLDivElement | null>(null);
   const [idempotencyKey] = useState(() => {
+    // For pay-online the key must SURVIVE the redirect to Stripe and back, so
+    // it is kept in localStorage (scoped by resource) rather than sessionStorage.
+    if (paymentMethod === 'pay_online') {
+      const scopeKey = `${restaurantId}:${resourceType ?? 'restaurant'}:${resourceId ?? 'root'}`;
+      const storageKey = `vp_checkout_key_${scopeKey}`;
+      const existing = localStorage.getItem(storageKey);
+      if (existing) return existing;
+      const key = crypto.randomUUID();
+      localStorage.setItem(storageKey, key);
+      return key;
+    }
     const existing = sessionStorage.getItem('vp_checkout_key');
     if (existing) return existing;
     const key = crypto.randomUUID();
@@ -332,10 +345,26 @@ export function CheckoutView({
           customMinor: effectiveTipOption === 'custom' ? customTipMinor ?? undefined : undefined,
         },
       });
+      // Online payment: send the visitor to Stripe's hosted checkout. The
+      // order exists as payment_pending; confirmation happens only after the
+      // server verifies the payment on return (handled by VisitorPage).
+      if (result.checkoutUrl) {
+        persistReturnContext({
+          orderId: result.orderId,
+          restaurantId,
+          resourceType: resourceType ?? 'restaurant',
+          resourceId,
+        });
+        sessionStorage.removeItem('vp_checkout_key');
+        setRedirecting(true);
+        window.location.assign(result.checkoutUrl);
+        return;
+      }
       sessionStorage.removeItem('vp_checkout_key');
       onConfirmed(result as ConfirmedOrder);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create the order. Please try again.');
+      setRedirecting(false);
     } finally {
       setSubmitting(false);
     }
@@ -359,15 +388,15 @@ export function CheckoutView({
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-soft">
         <div className="mx-auto max-w-md px-5 py-6">
           {paymentMethod === 'pay_online' ? (
-            <div className="mb-5 rounded-2xl bg-warning-50 px-4 py-3 ring-1 ring-warning-200">
+            <div className="mb-5 rounded-2xl bg-olive-50 px-4 py-3 ring-1 ring-olive-100">
               <div className="flex items-center gap-2">
-                <AlertCircle className="h-4 w-4 shrink-0 text-warning-700" />
-                <p className="text-sm font-semibold text-warning-800">
-                  TEST CHECKOUT — NO PAYMENT WILL BE TAKEN
+                <Lock className="h-4 w-4 shrink-0 text-olive-700" />
+                <p className="text-sm font-semibold text-olive-800">
+                  Secure card payment
                 </p>
               </div>
-              <p className="mt-1 text-xs text-warning-700">
-                This is a prototype order. No real payment, card details, or SMS verification is required.
+              <p className="mt-1 text-xs text-olive-700">
+                You'll be taken to Stripe's secure payment page to pay by card, then returned here automatically.
               </p>
             </div>
           ) : null}
@@ -726,6 +755,7 @@ export function CheckoutView({
               onClick={handleConfirm}
             disabled={
               submitting ||
+              redirecting ||
               items.length === 0 ||
               !phoneValid ||
               customTipError !== null ||
@@ -739,15 +769,15 @@ export function CheckoutView({
               'disabled:cursor-not-allowed disabled:opacity-60'
             )}
           >
-            {submitting ? (
+            {submitting || redirecting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                Creating order…
+                {redirecting ? 'Taking you to Stripe…' : 'Creating order…'}
               </>
             ) : (
               <>
                 <Check className="h-4 w-4" />
-                {paymentMethod === 'pay_online' ? 'Confirm test order' : 'Place order'}
+                {paymentMethod === 'pay_online' ? `Pay ${formatMinor(grandTotalMinor, currency)}` : 'Place order'}
               </>
             )}
           </button>
@@ -755,7 +785,7 @@ export function CheckoutView({
 
           <p className="mt-3 text-center text-xs text-ink-faint">
             {paymentMethod === 'pay_online'
-              ? 'By confirming, a test order is created and sent to the restaurant. No payment is processed.'
+              ? 'You will pay securely on the next page. Your order is sent to the restaurant once the payment is confirmed.'
               : 'By placing your order, it is sent to the restaurant. You pay the restaurant staff directly.'}
           </p>
         </div>

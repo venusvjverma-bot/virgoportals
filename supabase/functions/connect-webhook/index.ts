@@ -61,6 +61,43 @@ async function stripeV2Get(path: string): Promise<Record<string, unknown> | null
   return (await response.json()) as Record<string, unknown>;
 }
 
+// v1 API for visitor Checkout Sessions (same platform secret, v1 version pin
+// matching subscription-api).
+async function stripeV1Get(path: string): Promise<Record<string, unknown> | null> {
+  const key = Deno.env.get('STRIPE_SECRET_KEY');
+  if (!key) throw new Error('Stripe is not configured.');
+  const response = await fetch(`https://api.stripe.com${path}`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${key}`, 'Stripe-Version': '2024-04-10' },
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    throw new Error(`Stripe GET ${path} failed: HTTP ${response.status}`);
+  }
+  return (await response.json()) as Record<string, unknown>;
+}
+
+async function stripeV1Post(
+  path: string,
+  params: Record<string, string>,
+  idempotencyKey?: string,
+): Promise<{ ok: boolean; data: Record<string, unknown> | null }> {
+  const key = Deno.env.get('STRIPE_SECRET_KEY');
+  if (!key) throw new Error('Stripe is not configured.');
+  const response = await fetch(`https://api.stripe.com${path}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${key}`,
+      'Stripe-Version': '2024-04-10',
+      'Content-Type': 'application/x-www-form-urlencoded',
+      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+    },
+    body: new URLSearchParams(params).toString(),
+  });
+  const data = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  return { ok: response.ok, data };
+}
+
 // ── Signature verification (raw body, dedicated Connect secret) ─────────────
 
 function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
@@ -71,8 +108,14 @@ function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 async function verifyConnectSignature(rawBody: string, signatureHeader: string | null): Promise<boolean> {
-  const secret = Deno.env.get('STRIPE_CONNECT_WEBHOOK_SECRET');
-  if (!secret || !signatureHeader) return false;
+  if (!signatureHeader) return false;
+  // v2 connect events (account status) use the dedicated connect endpoint
+  // secret; v1 platform events (checkout.session.completed for visitor
+  // payments) use the platform webhook secret. Both are tried so one endpoint
+  // can receive both event families — a signature must match one of them.
+  const secrets = [Deno.env.get('STRIPE_CONNECT_WEBHOOK_SECRET'), Deno.env.get('STRIPE_WEBHOOK_SECRET')]
+    .filter((s): s is string => typeof s === 'string' && s.length > 0);
+  if (secrets.length === 0) return false;
 
   const parts = signatureHeader.split(',').map((p) => p.trim().split('=')) as Array<[string, string]>;
   const timestamp = parts.find(([k]) => k === 't')?.[1];
@@ -84,15 +127,16 @@ async function verifyConnectSignature(rawBody: string, signatureHeader: string |
   if (!Number.isFinite(age) || age > 300) return false;
 
   const payload = new TextEncoder().encode(`${timestamp}.${rawBody}`);
-  const keyMaterial = new TextEncoder().encode(secret);
-  const cryptoKey = await crypto.subtle.importKey('raw', keyMaterial, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', cryptoKey, payload));
-  const expected = Array.from(mac)
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-
-  for (const sig of signatures) {
-    if (timingSafeEqual(new TextEncoder().encode(sig), new TextEncoder().encode(expected))) return true;
+  for (const secret of secrets) {
+    const keyMaterial = new TextEncoder().encode(secret);
+    const cryptoKey = await crypto.subtle.importKey('raw', keyMaterial, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const mac = new Uint8Array(await crypto.subtle.sign('HMAC', cryptoKey, payload));
+    const expected = Array.from(mac)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    for (const sig of signatures) {
+      if (timingSafeEqual(new TextEncoder().encode(sig), new TextEncoder().encode(expected))) return true;
+    }
   }
   return false;
 }
@@ -195,6 +239,151 @@ function deriveStatus(account: Record<string, unknown>): DerivedStatus {
   return { status, payoutsEnabled, disabledReason, requirements };
 }
 
+// ── Visitor online payment completion (checkout.session.completed) ──────────
+// The Checkout Session id stored on the order (written only by the backend)
+// links the verified Stripe event to the order. The session is re-fetched
+// from Stripe and its amount/currency validated before anything is marked
+// paid; the transfer to the restaurant's connected account carries a stable
+// idempotency key, so duplicate/delayed/out-of-order deliveries all converge
+// to the same single paid state. A failed database write returns 500 so
+// Stripe retries the delivery.
+
+type SupabaseClient = import('npm:@supabase/supabase-js@2.45.4').SupabaseClient;
+
+async function handleCheckoutCompleted(supabase: SupabaseClient, session: Record<string, unknown>): Promise<Response> {
+  const sessionId = typeof session.id === 'string' ? session.id : null;
+  if (!sessionId) return json({ received: true, no_session: true });
+
+  const { data: orderRow } = await supabase
+    .from('orders')
+    .select('id, restaurant_id, order_number, payment_status, total_minor, currency, stripe_checkout_session_id')
+    .eq('stripe_checkout_session_id', sessionId)
+    .maybeSingle();
+  const order = orderRow as { id: string; restaurant_id: string; order_number: string; payment_status: string; total_minor: number; currency: string; stripe_checkout_session_id: string | null } | null;
+  if (!order) {
+    console.warn(`connect-webhook: no order for checkout session ${sessionId}`);
+    return json({ received: true, unmapped_session: true });
+  }
+  if (order.payment_status === 'paid') return json({ received: true, already_paid: true });
+  if (order.payment_status !== 'payment_pending') {
+    return json({ received: true, ignored_state: order.payment_status });
+  }
+
+  // Validate against a fresh server-side retrieval of the session.
+  const fresh = await stripeV1Get(`/v1/checkout/sessions/${sessionId}`);
+  const freshSession = fresh ?? {};
+  if (freshSession.payment_status !== 'paid') {
+    // Event says completed but the session disagrees: do not guess. 500 so
+    // Stripe retries and a later delivery sees consistent state.
+    console.error(`connect-webhook ${sessionId}: event paid but session reports ${String(freshSession.payment_status)}`);
+    return json({ error: 'Session state mismatch.' }, 500);
+  }
+  if (freshSession.amount_total !== order.total_minor || freshSession.currency !== order.currency.toLowerCase()) {
+    console.error(`connect-webhook ${sessionId}: amount/currency mismatch for order ${order.id}`);
+    return json({ received: true, amount_mismatch: true });
+  }
+
+  const { data: accountRow } = await supabase
+    .from('restaurant_stripe_accounts')
+    .select('stripe_account_id')
+    .eq('restaurant_id', order.restaurant_id)
+    .maybeSingle();
+  const account = accountRow as { stripe_account_id: string } | null;
+  if (!account) {
+    console.error(`connect-webhook ${sessionId}: no connected account for restaurant ${order.restaurant_id}`);
+    return json({ error: 'Missing connected account.' }, 500);
+  }
+
+  const transfer = await stripeV1Post('/v1/transfers', {
+    amount: String(order.total_minor),
+    currency: order.currency.toLowerCase(),
+    destination: account.stripe_account_id,
+    description: `Order ${order.order_number}`,
+    'metadata[order_id]': order.id,
+    'metadata[restaurant_id]': order.restaurant_id,
+  }, `order-transfer-${order.id}`);
+  if (!transfer.ok) {
+    return json({ error: 'Transfer failed.' }, 500);
+  }
+
+  // Guarded transition: only payment_pending → paid, tied to this session.
+  const { data: updated, error: updError } = await supabase
+    .from('orders')
+    .update({ payment_status: 'paid' })
+    .eq('id', order.id)
+    .eq('payment_status', 'payment_pending')
+    .eq('stripe_checkout_session_id', sessionId)
+    .select('id')
+    .maybeSingle();
+  if (updError) throw updError;
+  if (updated) {
+    await enqueuePaidOrderTicket(supabase, order.id);
+  }
+  return json({ received: true, paid: true, order: order.id });
+}
+
+/** Kitchen ticket for a department order — enqueued only after verified payment. */
+async function enqueuePaidOrderTicket(supabase: SupabaseClient, orderId: string): Promise<void> {
+  const { data: order } = await supabase
+    .from('orders')
+    .select('id, order_number, status, payment_status, tip_minor, service_type, service_location, service_charge_minor, total_minor, currency, created_at, restaurant_name, resource_name, resource_type, mobile_number, department_id, restaurant_id')
+    .eq('id', orderId)
+    .maybeSingle();
+  const o = order as Record<string, unknown> | null;
+  if (!o || typeof o.department_id !== 'string' || !o.department_id) return;
+  const { data: deptPrinter } = await supabase
+    .from('departments')
+    .select('printer_enabled, printer_name, printer_connection, printer_ip, printer_port')
+    .eq('id', o.department_id)
+    .maybeSingle();
+  const printer = deptPrinter as Record<string, unknown> | null;
+  if (!printer?.printer_enabled || !printer.printer_ip) return;
+  const { data: items } = await supabase
+    .from('order_items')
+    .select('name, price_minor, quantity, line_total_minor, serving_label, variant_name, removed_ingredients, add_ons')
+    .eq('order_id', orderId)
+    .order('created_at', { ascending: true });
+  await supabase.from('print_jobs').insert({
+    order_id: o.id,
+    department_id: o.department_id,
+    restaurant_id: o.restaurant_id,
+    printer: {
+      name: printer.printer_name ?? 'Printer',
+      connection: printer.printer_connection ?? 'lan',
+      ip: printer.printer_ip,
+      port: printer.printer_port ?? 9100,
+      paperWidthMm: 80,
+    },
+    ticket: {
+      orderId: o.id,
+      orderNumber: o.order_number,
+      status: o.status,
+      paymentStatus: o.payment_status,
+      tipMinor: o.tip_minor,
+      serviceType: o.service_type,
+      serviceLocation: o.service_location,
+      serviceChargeMinor: o.service_charge_minor,
+      totalMinor: o.total_minor,
+      currency: o.currency,
+      createdAt: o.created_at,
+      restaurantName: o.restaurant_name,
+      resourceName: o.resource_name,
+      resourceType: o.resource_type,
+      mobileNumber: o.mobile_number,
+      items: ((items ?? []) as unknown as Record<string, unknown>[]).map((i) => ({
+        name: i.name,
+        priceMinor: i.price_minor,
+        quantity: i.quantity,
+        lineTotalMinor: i.line_total_minor,
+        servingLabel: (i.serving_label as string | null) ?? null,
+        variantName: (i.variant_name as string | null) ?? null,
+        removedIngredients: (i.removed_ingredients as string) ?? '',
+        addOns: ((i.add_ons as { name: string; price_minor: number }[] | null) ?? []).map((a) => ({ name: a.name, priceMinor: a.price_minor })),
+      })),
+    },
+  });
+}
+
 // ── Main ────────────────────────────────────────────────────────────────────
 
 Deno.serve(async (req: Request) => {
@@ -219,6 +408,17 @@ Deno.serve(async (req: Request) => {
 
     const eventId = typeof event.id === 'string' ? event.id : 'unknown';
     const eventType = typeof event.type === 'string' ? event.type : '';
+
+    // Visitor online payments: the hosted Checkout Session lives on the
+    // platform account, so completion events arrive here when this endpoint is
+    // subscribed to checkout.session.completed.
+    if (eventType === 'checkout.session.completed') {
+      const { createClient } = await import('npm:@supabase/supabase-js@2.45.4');
+      const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+      const obj = (event.data as { object?: Record<string, unknown> } | undefined)?.object ?? {};
+      return await handleCheckoutCompleted(supabase, obj);
+    }
+
     // Capability status changes fire the dedicated [configuration.recipient]
     // event (Stripe's verification guide says to listen to both it and the
     // generic account update); accepted together so status stays reliable.

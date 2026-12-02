@@ -9,7 +9,7 @@ interface PaymentMethodSelectorProps {
 
 const PAYMENT_OPTIONS: { method: PaymentMethod; label: string; description: string }[] = [
   { method: 'pay_to_staff', label: 'Pay to Staff', description: 'Pay at your table or counter' },
-  { method: 'pay_online', label: 'Pay Online', description: 'Test payment, nothing is charged' },
+  { method: 'pay_online', label: 'Pay Online', description: 'Card payment via Stripe' },
 ];
 
 export function PaymentMethodSelector({ selectedMethod, onSelectMethod }: PaymentMethodSelectorProps) {
