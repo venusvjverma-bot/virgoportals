@@ -204,9 +204,9 @@ Deno.serve(async (req: Request) => {
         prompt,
         n: 1,
         size: '1024x1024',
-        quality: 'medium',
+        quality: 'low',
         background: 'auto',
-        output_format: 'png',
+        output_format: 'jpeg',
       }),
     });
 
@@ -331,10 +331,10 @@ Deno.serve(async (req: Request) => {
       return failGeneration('The image model did not return an image.', 502, apiGenerationId);
     }
 
-    const path = `${restaurantId}/${isCombo ? 'combo-' : ''}${targetId}-${Date.now()}.png`;
+    const path = `${restaurantId}/${isCombo ? 'combo-' : ''}${targetId}-${Date.now()}.jpeg`;
     const { error: uploadError } = await supabase.storage
       .from('dish-images')
-      .upload(path, bytes, { contentType: 'image/png', upsert: true });
+      .upload(path, bytes, { contentType: 'image/jpeg', upsert: true });
     if (uploadError) {
       return failGeneration(
         'The generated image could not be saved. Your credit has been refunded.',
