@@ -895,6 +895,16 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     params.delete('order');
     const query = params.toString();
     window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
+    if (pay === 'cancel') {
+      // Visitor cancelled on Stripe's hosted page (Back arrow): no payment was
+      // made, so skip verification and reopen the checkout form directly. The
+      // pending order and its idempotency key are reused on the next attempt —
+      // no duplicate order is created.
+      clearReturnContext();
+      setPayReturn(null);
+      setOverlay('checkout');
+      return;
+    }
     if (pay !== 'return' || !orderId) {
       clearReturnContext();
       setPayReturn({ state: 'failed', message: 'Payment was not completed. Your order has not been placed — you can safely try again.' });
