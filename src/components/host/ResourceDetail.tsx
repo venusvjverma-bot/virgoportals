@@ -35,7 +35,6 @@ import { updateDepartment, deleteDepartment, archiveDepartment } from '@/lib/dep
 import { updateEvent, deleteEvent, archiveEvent } from '@/lib/events';
 import { callFunction } from '@/lib/functions';
 import { resourceLink } from '@/lib/links';
-import { getBotText } from '@/lib/config';
 import { computeEventStatus, EventStatusBadge } from '@/lib/eventStatus';
 import type { Department, EventItem, Dish, RestaurantPortal, ResourceView } from '@/types';
 import { resourceHasOrders } from '@/lib/orders';
@@ -59,7 +58,6 @@ export function ResourceDetail({
 }: ResourceDetailProps) {
   const [tab, setTab] = useState<ResourceView>('details');
   const [dishes, setDishes] = useState<Dish[]>([]);
-  const [adminDefault, setAdminDefault] = useState('');
   const [loadingDishes, setLoadingDishes] = useState(false);
 
   const isDept = resourceType === 'department';
@@ -80,13 +78,11 @@ export function ResourceDetail({
   useEffect(() => {
     let active = true;
     (async () => {
-      const [rows, botText] = await Promise.all([
-        isDept ? listDishesByDepartment(resourceId) : listDishesByEvent(resourceId),
-        getBotText(),
-      ]);
+      const rows = isDept
+        ? await listDishesByDepartment(resourceId)
+        : await listDishesByEvent(resourceId);
       if (!active) return;
       setDishes(rows);
-      setAdminDefault(botText);
     })();
     return () => { active = false; };
   }, [resourceId, isDept]);
@@ -150,15 +146,6 @@ export function ResourceDetail({
   async function handleDeleteDish(dishId: string) {
     await deleteDish(dishId);
     await reloadDishes();
-  }
-
-  async function handleSaveSystemPrompt(text: string) {
-    if (isDept) {
-      await updateDepartment(resourceId, { systemPrompt: text });
-    } else {
-      await updateEvent(resourceId, { systemPrompt: text });
-    }
-    onResourceChanged();
   }
 
   const currentPrompt = resource.systemPrompt || restaurant.systemPrompt;
@@ -268,11 +255,7 @@ export function ResourceDetail({
       ) : null}
 
       {tab === 'bot' ? (
-        <BotView
-          adminDefault={adminDefault}
-          value={currentPrompt}
-          onSave={handleSaveSystemPrompt}
-        />
+        <BotView value={currentPrompt} />
       ) : null}
 
       {tab === 'qr' ? <QrView link={qrLink} /> : null}
