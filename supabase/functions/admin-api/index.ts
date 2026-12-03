@@ -210,6 +210,14 @@ async function isAdminUser(supabase: Db, userId: string): Promise<boolean> {
   return Boolean(data);
 }
 
+interface ResourcePromptResource {
+  id: string;
+  name: string;
+  storedPrompt: string;
+  effectivePrompt: string;
+  custom: boolean;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { status: 200, headers: corsHeaders });
@@ -1005,6 +1013,112 @@ Deno.serve(async (req: Request) => {
         createdAt: row.created_at,
       }));
       return json({ adjustments: rows });
+    }
+
+    // ── Host Details: department/event system prompts ──
+    // Effective prompt mirrors the visitor-chat resolution:
+    // COALESCE(NULLIF(resource.system_prompt, ''), restaurant.system_prompt).
+    if (action === 'listResourcePrompts') {
+      const restaurantId = String(body?.restaurantId ?? '');
+      if (!restaurantId) return json({ error: 'Missing host.' }, 400);
+
+      const { data: restaurant, error: restError } = await supabase
+        .from('restaurants')
+        .select('id, name, system_prompt')
+        .eq('id', restaurantId)
+        .maybeSingle();
+      if (restError) throw restError;
+      if (!restaurant) return json({ error: 'Host not found.' }, 404);
+      const rest = restaurant as Record<string, string>;
+      const restaurantPrompt = rest.system_prompt ?? '';
+
+      const { data: departments, error: deptError } = await supabase
+        .from('departments')
+        .select('id, name, system_prompt')
+        .eq('restaurant_id', restaurantId)
+        .eq('archived', false)
+        .order('is_default', { ascending: false })
+        .order('name', { ascending: true });
+      if (deptError) throw deptError;
+
+      const { data: events, error: eventError } = await supabase
+        .from('events')
+        .select('id, name, system_prompt')
+        .eq('restaurant_id', restaurantId)
+        .neq('status', 'archived')
+        .order('start_date', { ascending: false });
+      if (eventError) throw eventError;
+
+      const mapResource = (row: Record<string, unknown>): ResourcePromptResource => {
+        const stored = (row.system_prompt as string | null) ?? '';
+        return {
+          id: row.id as string,
+          name: row.name as string,
+          storedPrompt: stored,
+          effectivePrompt: stored.trim().length > 0 ? stored : restaurantPrompt,
+          custom: stored.trim().length > 0,
+        };
+      };
+
+      return json({
+        restaurant: {
+          id: rest.id,
+          name: rest.name,
+          systemPrompt: restaurantPrompt,
+        },
+        departments: ((departments ?? []) as Record<string, unknown>[]).map(mapResource),
+        events: ((events ?? []) as Record<string, unknown>[]).map(mapResource),
+      });
+    }
+
+    if (action === 'saveResourcePrompt') {
+      const restaurantId = String(body?.restaurantId ?? '');
+      const resourceType = body?.resourceType === 'event' ? 'event' : body?.resourceType === 'department' ? 'department' : null;
+      const resourceId = String(body?.resourceId ?? '');
+      const prompt = typeof body?.prompt === 'string' ? body.prompt : null;
+      if (!restaurantId || !resourceType || !resourceId || prompt === null) {
+        return json({ error: 'Missing resource prompt data.' }, 400);
+      }
+      const table = resourceType === 'event' ? 'events' : 'departments';
+      const { data, error } = await supabase
+        .from(table)
+        .update({ system_prompt: prompt, updated_at: new Date().toISOString() })
+        .eq('id', resourceId)
+        .eq('restaurant_id', restaurantId)
+        .select('id')
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) return json({ error: 'Resource not found for this host.' }, 404);
+      return json({ success: true });
+    }
+
+    if (action === 'setResourceAdminDefault') {
+      const restaurantId = String(body?.restaurantId ?? '');
+      const resourceType = body?.resourceType === 'event' ? 'event' : body?.resourceType === 'department' ? 'department' : null;
+      const resourceId = String(body?.resourceId ?? '');
+      if (!restaurantId || !resourceType || !resourceId) {
+        return json({ error: 'Missing resource prompt data.' }, 400);
+      }
+
+      const { data: botRow, error: botError } = await supabase
+        .from('app_config')
+        .select('value')
+        .eq('key', 'botText')
+        .maybeSingle();
+      if (botError) throw botError;
+      const defaultPrompt = ((botRow?.value as { text?: string } | undefined)?.text) ?? '';
+
+      const table = resourceType === 'event' ? 'events' : 'departments';
+      const { data, error } = await supabase
+        .from(table)
+        .update({ system_prompt: defaultPrompt, updated_at: new Date().toISOString() })
+        .eq('id', resourceId)
+        .eq('restaurant_id', restaurantId)
+        .select('id')
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) return json({ error: 'Resource not found for this host.' }, 404);
+      return json({ success: true });
     }
 
     return json({ error: 'Unknown admin action.' }, 400);

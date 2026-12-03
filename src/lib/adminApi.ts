@@ -62,6 +62,54 @@ export async function adminSaveBotText(text: string): Promise<void> {
   await callFunction('admin-api', { action: 'saveBotText', text });
 }
 
+export type PromptResourceType = 'department' | 'event';
+
+export interface ResourcePromptResource {
+  id: string;
+  name: string;
+  storedPrompt: string;
+  effectivePrompt: string;
+  custom: boolean;
+}
+
+export interface ResourcePromptList {
+  restaurant: { id: string; name: string; systemPrompt: string };
+  departments: ResourcePromptResource[];
+  events: ResourcePromptResource[];
+}
+
+export async function adminListResourcePrompts(restaurantId: string): Promise<ResourcePromptList> {
+  return callFunction('admin-api', { action: 'listResourcePrompts', restaurantId });
+}
+
+export async function adminSaveResourcePrompt(
+  restaurantId: string,
+  resourceType: PromptResourceType,
+  resourceId: string,
+  prompt: string
+): Promise<void> {
+  await callFunction('admin-api', {
+    action: 'saveResourcePrompt',
+    restaurantId,
+    resourceType,
+    resourceId,
+    prompt,
+  });
+}
+
+export async function adminSetResourceAdminDefault(
+  restaurantId: string,
+  resourceType: PromptResourceType,
+  resourceId: string
+): Promise<void> {
+  await callFunction('admin-api', {
+    action: 'setResourceAdminDefault',
+    restaurantId,
+    resourceType,
+    resourceId,
+  });
+}
+
 export async function adminSetHostStatus(restaurantId: string, status: string): Promise<void> {
   await callFunction('admin-api', { action: 'setHostStatus', restaurantId, status });
 }

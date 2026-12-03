@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Ban,
   CheckCircle2,
@@ -11,11 +11,19 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import { ResourcePromptSection } from '@/components/admin/ResourcePromptSection';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, Field } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Notice } from '@/components/ui/Notice';
+import {
+  adminListResourcePrompts,
+  adminSaveResourcePrompt,
+  adminSetResourceAdminDefault,
+  type ResourcePromptList,
+  type PromptResourceType,
+} from '@/lib/adminApi';
 import { cn } from '@/lib/cn';
 import type { Host } from '@/types';
 
@@ -166,6 +174,38 @@ interface HostDrawerProps {
 function HostDrawer({ host, onClose, onToggleStatus }: HostDrawerProps) {
   const blocked = host.status === 'Blocked';
 
+  const [prompts, setPrompts] = useState<ResourcePromptList | null>(null);
+  const [promptsError, setPromptsError] = useState<string | null>(null);
+
+  const loadPrompts = useCallback(async () => {
+    setPromptsError(null);
+    try {
+      const list = await adminListResourcePrompts(host.id);
+      setPrompts(list);
+    } catch (err) {
+      setPrompts(null);
+      setPromptsError(err instanceof Error ? err.message : 'Could not load the prompts.');
+    }
+  }, [host.id]);
+
+  useEffect(() => {
+    void loadPrompts();
+  }, [loadPrompts]);
+
+  async function saveResourcePrompt(
+    resourceType: PromptResourceType,
+    resourceId: string,
+    prompt: string
+  ) {
+    await adminSaveResourcePrompt(host.id, resourceType, resourceId, prompt);
+    await loadPrompts();
+  }
+
+  async function setResourceAdminDefault(resourceType: PromptResourceType, resourceId: string) {
+    await adminSetResourceAdminDefault(host.id, resourceType, resourceId);
+    await loadPrompts();
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
       <button
@@ -225,6 +265,42 @@ function HostDrawer({ host, onClose, onToggleStatus }: HostDrawerProps) {
             <p className="mt-2 rounded-xl bg-cream-50 p-4 text-sm leading-relaxed text-ink-soft ring-1 ring-inset ring-cream-200">
               {host.botPrompt}
             </p>
+          </div>
+
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wide text-ink-muted">
+              Department & event prompts
+            </p>
+            <p className="mt-1 text-sm text-ink-muted">
+              Each department or event uses the host default unless it has its own prompt.
+            </p>
+
+            {promptsError ? (
+              <Notice tone="error" className="mt-3">{promptsError}</Notice>
+            ) : prompts ? (
+              <div className="mt-3 space-y-6">
+                <ResourcePromptSection
+                  title="Departments"
+                  description="Default department first, then alphabetical."
+                  emptyText="No departments have been created for this host."
+                  resources={prompts.departments}
+                  onSave={(resourceId, prompt) => saveResourcePrompt('department', resourceId, prompt)}
+                  onUseAdminDefault={(resourceId) => setResourceAdminDefault('department', resourceId)}
+                />
+                <ResourcePromptSection
+                  title="Events"
+                  description="Newest start date first. Ended events stay listed."
+                  emptyText="No events have been created for this host."
+                  resources={prompts.events}
+                  onSave={(resourceId, prompt) => saveResourcePrompt('event', resourceId, prompt)}
+                  onUseAdminDefault={(resourceId) => setResourceAdminDefault('event', resourceId)}
+                />
+              </div>
+            ) : (
+              <p className="mt-3 rounded-xl bg-cream-50 px-4 py-3 text-sm text-ink-muted ring-1 ring-inset ring-cream-200">
+                Loading prompts…
+              </p>
+            )}
           </div>
 
           <div>
