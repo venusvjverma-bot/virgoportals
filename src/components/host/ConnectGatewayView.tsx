@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/Button';
 import { Notice } from '@/components/ui/Notice';
 import {
   consumeConnectParam,
+  createExpressDashboardLoginLink,
   getConnectStatus,
   startConnectOnboarding,
   syncConnectStatus,
@@ -70,10 +71,12 @@ const STATUS_CONTENT: Record<ConnectStatus, StatusContent> = {
 };
 
 export function ConnectGatewayView(_props: { restaurant: RestaurantPortal }) {
+  void _props;
   const [status, setStatus] = useState<ConnectAccountStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [openingDashboard, setOpeningDashboard] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [returnedFromStripe, setReturnedFromStripe] = useState(false);
 
@@ -127,6 +130,23 @@ export function ConnectGatewayView(_props: { restaurant: RestaurantPortal }) {
       setError(err instanceof Error ? err.message : 'Could not start the Stripe connection. Please try again.');
     } finally {
       setConnecting(false);
+    }
+  }
+
+  async function handleChangeInformation() {
+    if (openingDashboard) return;
+    setOpeningDashboard(true);
+    setError(null);
+    try {
+      const url = await createExpressDashboardLoginLink();
+      window.location.href = url;
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Could not open your Stripe dashboard. Please try again.'
+      );
+      setOpeningDashboard(false);
     }
   }
 
@@ -208,6 +228,23 @@ export function ConnectGatewayView(_props: { restaurant: RestaurantPortal }) {
                   {connecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}
                   {connecting ? 'Opening Stripe…' : content.actionLabel}
                 </Button>
+              </div>
+            ) : null}
+
+            {status.status === 'connected' ? (
+              <div className="mt-5">
+                <Button variant="secondary" onClick={handleChangeInformation} disabled={openingDashboard}>
+                  {openingDashboard ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ExternalLink className="h-4 w-4" />
+                  )}
+                  {openingDashboard ? 'Opening Stripe…' : 'Change information'}
+                </Button>
+                <p className="mt-2 text-xs text-ink-muted">
+                  Opens your own Stripe Express Dashboard, where you can manage your personal,
+                  business and payout bank details.
+                </p>
               </div>
             ) : null}
           </div>

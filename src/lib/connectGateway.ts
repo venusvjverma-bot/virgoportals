@@ -55,6 +55,18 @@ export async function startConnectOnboarding(): Promise<string | null> {
 }
 
 /**
+ * Asks the backend for a single-use login link into the host's own existing
+ * Stripe Express Dashboard. Never creates an account; the backend resolves the
+ * account from the authenticated host's stored mapping.
+ */
+export async function createExpressDashboardLoginLink(): Promise<string> {
+  const response = await callFunction<{ url: string }>('connect-gateway', {
+    action: 'create_express_dashboard_login_link',
+  });
+  return response.url;
+}
+
+/**
  * Triggers a real server-side synchronization: the edge function re-fetches
  * this restaurant's mapped Stripe account and stores the verified status.
  * Never creates a Stripe account; safe to call repeatedly.

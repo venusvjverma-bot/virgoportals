@@ -226,6 +226,32 @@ async function syncMappingRow(
   };
 }
 
+/**
+ * v1 Login Links open the Express dashboard of an EXISTING connected account
+ * (single-use URL). Deliberately v1, not the v2 account_dashboard flow, and
+ * never routed through the onboarding account-link logic.
+ */
+async function createLoginLink(accountId: string): Promise<string | null> {
+  const key = Deno.env.get('STRIPE_SECRET_KEY');
+  if (!key) throw new Error('Stripe is not configured.');
+  const response = await fetch(`https://api.stripe.com/v1/accounts/${accountId}/login_links`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: '',
+  });
+  const data = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!response.ok) {
+    const err = (data?.error ?? {}) as { message?: string; code?: string };
+    throw new StripeError(
+      `${res_status(response.status)} ${err.code ?? ''} ${err.message ?? 'unknown error'}`.trim(),
+    );
+  }
+  return typeof data?.url === 'string' ? data.url : null;
+}
+
 // ── Return/refresh URLs for Stripe-hosted onboarding ────────────────────────
 
 function getOrigin(req: Request): string {
@@ -294,6 +320,28 @@ Deno.serve(async (req: Request) => {
         (existing as { onboarding_status: string }).onboarding_status,
       );
       return json(verified);
+    }
+
+    // Express Dashboard login link: opens the host's OWN already-connected
+    // account dashboard. Placed BEFORE the generic onboarding path so this
+    // action can never create or replace an account; the id comes only from
+    // this restaurant's stored mapping, never from the request body.
+    if (body.action === 'create_express_dashboard_login_link') {
+      if (!existing) {
+        return json({ error: 'Stripe is not connected for this restaurant yet.' }, 404);
+      }
+      const map = existing as { stripe_account_id: string; onboarding_status: string };
+      if (map.onboarding_status !== 'connected') {
+        return json(
+          { error: 'Your Stripe connection is not fully set up yet, so there is no dashboard to open.' },
+          409,
+        );
+      }
+      const loginUrl = await createLoginLink(map.stripe_account_id);
+      if (!loginUrl) {
+        throw new StripeError('Stripe returned no dashboard URL.');
+      }
+      return json({ url: loginUrl });
     }
 
     let accountId: string;
