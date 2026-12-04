@@ -142,6 +142,7 @@ export function CheckoutView({
   const [redirecting, setRedirecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [validationAttempted, setValidationAttempted] = useState(false);
   const [selectedCountry, setSelectedCountry] = useState<Country>(COUNTRIES[0]);
   const [countrySearch, setCountrySearch] = useState('');
   const [showCountryDropdown, setShowCountryDropdown] = useState(false);
@@ -224,6 +225,16 @@ export function CheckoutView({
   }
 
   const phoneValid = validatePhone() === null;
+  const serviceLocationNeedsAttention =
+    validationAttempted &&
+    anyServiceEnabled &&
+    (serviceLocationMissing || serviceLocationInvalid || !locationConfirmed);
+  const formInvalid =
+    !phoneValid ||
+    customTipError !== null ||
+    serviceLocationMissing ||
+    serviceLocationInvalid ||
+    (anyServiceEnabled && !locationConfirmed);
 
   // Mascot reactions observe existing checkout state only.
   const mascotTimer = useRef<number | null>(null);
@@ -295,24 +306,20 @@ export function CheckoutView({
   async function handleConfirm() {
     if (submitting || items.length === 0) return;
 
+    setValidationAttempted(true);
     const phoneErr = validatePhone();
-    if (phoneErr) {
-      setPhoneError(phoneErr);
-      return;
-    }
-    setPhoneError(null);
-
     const normalizedMobile = normalizePhone();
-    if (!normalizedMobile) {
-      setPhoneError('Could not validate the mobile number. Please check and try again.');
-      return;
-    }
+    const resolvedPhoneError =
+      phoneErr ??
+      (!normalizedMobile ? 'Could not validate the mobile number. Please check and try again.' : null);
+    setPhoneError(resolvedPhoneError);
 
-    if (serviceLocationMissing || serviceLocationInvalid) {
-      setError(null);
-      return;
-    }
-    if (anyServiceEnabled && !locationConfirmed) {
+    const hasServiceLocationError =
+      serviceLocationMissing ||
+      serviceLocationInvalid ||
+      (anyServiceEnabled && !locationConfirmed);
+
+    if (resolvedPhoneError || customTipError || hasServiceLocationError) {
       setError(null);
       return;
     }
@@ -501,9 +508,14 @@ export function CheckoutView({
                     }}
                     onBlur={endListening}
                     placeholder={serviceType === 'room' ? 'e.g. 512B' : 'e.g. A12'}
+                    aria-invalid={serviceLocationNeedsAttention}
                     className={cn(
-                      'mx-auto w-1/2 rounded-xl border-0 px-4 py-3 text-sm shadow-soft ring-1 ring-inset transition-all duration-200 placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-olive-500',
-                      confirmedLocation ? 'bg-olive-50 text-ink ring-olive-400' : 'bg-cream-50 text-ink ring-cream-300'
+                      'mx-auto w-1/2 rounded-xl border-0 px-4 py-3 text-sm shadow-soft ring-1 ring-inset transition-all duration-200 placeholder:text-ink-faint focus:outline-none focus:ring-2',
+                      serviceLocationNeedsAttention
+                        ? 'bg-error-50 text-ink ring-error-500 focus:ring-error-500'
+                        : confirmedLocation
+                          ? 'bg-olive-50 text-ink ring-olive-400 focus:ring-olive-500'
+                          : 'bg-cream-50 text-ink ring-cream-300 focus:ring-olive-500'
                     )}
                   />
                   <div className="mt-2 flex items-center gap-2">
@@ -526,9 +538,15 @@ export function CheckoutView({
                       <span className="text-xs font-medium text-olive-700">
                         {serviceType === 'room' ? 'Room' : 'Table'} {confirmedLocation} confirmed
                       </span>
-                    ) : (
+                    ) : validationAttempted && serviceLocationMissing ? (
+                      <span className="text-xs font-medium text-error-600">
+                        Please enter a {serviceType === 'room' ? 'room' : 'table'} number.
+                      </span>
+                    ) : validationAttempted && !serviceLocationInvalid ? (
+                      <span className="text-xs font-medium text-error-600">Tap OK to confirm your entry.</span>
+                    ) : !serviceLocationInvalid ? (
                       <span className="text-xs text-ink-muted">Tap OK to confirm your entry</span>
-                    )}
+                    ) : null}
                   </div>
                   {serviceLocationInvalid ? (
                     <p className="mt-1.5 text-xs font-medium text-error-600">
@@ -544,6 +562,7 @@ export function CheckoutView({
           <div ref={tipSectionRef}>
             <TipSelector
               currency={currency}
+              showValidationErrors={validationAttempted}
               subtotalMinor={subtotalMinor}
               selectedOption={tipOption}
               customInput={customTipInput}
@@ -710,12 +729,18 @@ export function CheckoutView({
                   setNationalNumber(e.target.value);
                   setPhoneError(null);
                 }}
+                aria-invalid={validationAttempted && !phoneValid}
                 onFocus={() => {
                   if (mobileSectionRef.current) showListening(mobileSectionRef.current, 'right');
                 }}
                 onBlur={endListening}
                 placeholder="Enter your number"
-                className="flex-1 rounded-xl border-0 bg-cream-50 px-4 py-3 text-sm text-ink shadow-soft ring-1 ring-inset ring-cream-300 transition-all duration-200 placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-olive-500"
+                className={cn(
+                  'flex-1 rounded-xl border-0 px-4 py-3 text-sm text-ink shadow-soft ring-1 ring-inset transition-all duration-200 placeholder:text-ink-faint focus:outline-none focus:ring-2',
+                  validationAttempted && !phoneValid
+                    ? 'bg-error-50 ring-error-500 focus:ring-error-500'
+                    : 'bg-cream-50 ring-cream-300 focus:ring-olive-500'
+                )}
                 autoComplete="tel-national"
               />
             </div>
@@ -753,21 +778,15 @@ export function CheckoutView({
             <button
               type="button"
               onClick={handleConfirm}
-            disabled={
-              submitting ||
-              redirecting ||
-              items.length === 0 ||
-              !phoneValid ||
-              customTipError !== null ||
-              serviceLocationMissing ||
-              serviceLocationInvalid ||
-              (anyServiceEnabled && !locationConfirmed)
-            }
-            className={cn(
-              'flex w-full items-center justify-center gap-2 rounded-xl py-4 text-sm font-semibold text-white shadow-soft transition-all duration-200',
-              'bg-olive-700 hover:bg-olive-800 hover:shadow-lift active:scale-[0.99]',
-              'disabled:cursor-not-allowed disabled:opacity-60'
-            )}
+              disabled={submitting || redirecting || items.length === 0}
+              aria-disabled={formInvalid}
+              className={cn(
+                'flex w-full items-center justify-center gap-2 rounded-xl py-4 text-sm font-semibold text-white shadow-soft transition-all duration-200',
+                formInvalid
+                  ? 'cursor-not-allowed bg-olive-700 opacity-60'
+                  : 'bg-olive-700 hover:bg-olive-800 hover:shadow-lift active:scale-[0.99]',
+                'disabled:cursor-not-allowed disabled:opacity-60'
+              )}
           >
             {submitting || redirecting ? (
               <>
