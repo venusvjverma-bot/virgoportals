@@ -1,4 +1,4 @@
-import { CreditCard } from 'lucide-react';
+import { CreditCard, HandCoins } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import type { PaymentMethod } from '@/types';
 
@@ -59,6 +59,18 @@ export function PaymentMethodSelector({ selectedMethod, onSelectMethod }: Paymen
                 </span>
               </span>
               <span className="mt-1 text-xs text-ink-muted">{description}</span>
+              {method === 'pay_to_staff' ? (
+                <span className="mt-3 flex h-6 items-center gap-2">
+                  <HandCoins
+                    className="h-7 w-7 shrink-0 text-olive-700"
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                  />
+                  <span className="rounded-full bg-olive-50 px-3 py-1 text-[11px] font-semibold text-olive-800">
+                    Pay in person
+                  </span>
+                </span>
+              ) : null}
               {method === 'pay_online' ? (
                 <span
                   className="mt-3 flex h-6 items-center gap-1.5"
