@@ -10,6 +10,7 @@ interface TipSelectorProps {
   selectedOption: TipOption;
   customInput: string;
   customError: string | null;
+  showValidationErrors: boolean;
   tipMinor: number;
   totalMinor: number;
   serviceChargeMinor?: number;
@@ -24,6 +25,7 @@ export function TipSelector({
   selectedOption,
   customInput,
   customError,
+  showValidationErrors,
   tipMinor,
   totalMinor,
   serviceChargeMinor = 0,
@@ -102,7 +104,13 @@ export function TipSelector({
               onChange={(e) => onCustomInputChange(e.target.value)}
               placeholder="0.00"
               autoComplete="off"
-              className="flex-1 rounded-xl border-0 bg-cream-50 px-4 py-3 text-sm text-ink shadow-soft ring-1 ring-inset ring-cream-300 transition-all duration-200 placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-green-500"
+              aria-invalid={showValidationErrors && customError !== null}
+              className={cn(
+                'flex-1 rounded-xl border-0 px-4 py-3 text-sm text-ink shadow-soft ring-1 ring-inset transition-all duration-200 placeholder:text-ink-faint focus:outline-none focus:ring-2',
+                showValidationErrors && customError
+                  ? 'bg-error-50 ring-error-500 focus:ring-error-500'
+                  : 'bg-cream-50 ring-cream-300 focus:ring-green-500'
+              )}
             />
             <button
               type="button"
