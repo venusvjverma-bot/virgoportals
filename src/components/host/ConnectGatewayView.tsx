@@ -233,18 +233,20 @@ export function ConnectGatewayView(_props: { restaurant: RestaurantPortal }) {
 
             {status.status === 'connected' ? (
               <div className="mt-5">
-                <Button variant="secondary" onClick={handleChangeInformation} disabled={openingDashboard}>
+                <Button
+                  variant="secondary"
+                  onClick={handleChangeInformation}
+                  disabled={openingDashboard}
+                  className="bg-white shadow-soft ring-0 hover:bg-white hover:shadow-lift hover:ring-0"
+                >
                   {openingDashboard ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <ExternalLink className="h-4 w-4" />
                   )}
-                  {openingDashboard ? 'Opening Stripe…' : 'Change information'}
+                  {openingDashboard ? 'Opening Stripe…' : 'Manage account'}
                 </Button>
-                <p className="mt-2 text-xs text-ink-muted">
-                  Opens your own Stripe Express Dashboard, where you can manage your personal,
-                  business and payout bank details.
-                </p>
+                <p className="mt-2 text-xs text-ink-faint">Powered by Stripe</p>
               </div>
             ) : null}
           </div>
