@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { HostShell } from '@/components/host/HostShell';
 import { RestaurantView } from '@/components/host/RestaurantView';
@@ -11,6 +11,7 @@ import { DepartmentsView } from '@/components/host/DepartmentsView';
 import { EventsView } from '@/components/host/EventsView';
 import { ResourceDetail } from '@/components/host/ResourceDetail';
 import { OrdersView } from '@/components/host/OrdersView';
+import { OrderAlertBanner } from '@/components/host/OrderAlertBanner';
 import { OrderDetailView } from '@/components/host/OrderDetailView';
 import { ReportsView } from '@/components/host/ReportsView';
 import { PrinterSetupView } from '@/components/host/PrinterSetupView';
@@ -18,9 +19,11 @@ import { ConnectGatewayView } from '@/components/host/ConnectGatewayView';
 import { Button } from '@/components/ui/Button';
 import { Notice } from '@/components/ui/Notice';
 import { getOwnPortal, updatePortal } from '@/lib/portal';
+import { supabase } from '@/lib/supabase';
+import { listOrders, markOrdersOpened, orderScopeTitle } from '@/lib/orders';
 import { listDepartments } from '@/lib/departments';
 import { listEvents } from '@/lib/events';
-import { useOrderAlertAudio } from '@/lib/orderAlertSound';
+import { playAlertPing, useOrderAlertAudio } from '@/lib/orderAlertSound';
 import type { Department, EventItem, HostView, Order, RestaurantPortal } from '@/types';
 
 interface HostDashboardProps {
@@ -38,6 +41,8 @@ export function HostDashboard({ onLogout }: HostDashboardProps) {
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
+  const [orderAlerts, setOrderAlerts] = useState<Order[]>([]);
+  const seenOrderIdsRef = useRef<Set<string> | null>(null);
   const alertAudioRef = useOrderAlertAudio();
 
   useEffect(() => {
@@ -68,6 +73,100 @@ export function HostDashboard({ onLogout }: HostDashboardProps) {
       active = false;
     };
   }, []);
+
+  // Keep the host's order listener mounted for the entire authenticated dashboard,
+  // so notifications work regardless of the currently selected section or overlay.
+  const restaurantId = portal?.id;
+  useEffect(() => {
+    if (!restaurantId) return;
+    let active = true;
+    let refreshing = false;
+    let refreshPending = false;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+
+    const refreshOrders = async () => {
+      if (!active) return;
+      if (refreshing) {
+        refreshPending = true;
+        return;
+      }
+      refreshing = true;
+      try {
+        const latestOrders = await listOrders(restaurantId);
+        if (!active) return;
+        const seen = seenOrderIdsRef.current;
+        if (seen) {
+          const freshOrders = latestOrders.filter((order) => !seen.has(order.id));
+          if (freshOrders.length > 0) {
+            setOrderAlerts((current) => {
+              const alreadyAlerted = new Set(current.map((order) => order.id));
+              return [
+                ...current,
+                ...freshOrders.filter((order) => !alreadyAlerted.has(order.id)),
+              ];
+            });
+            if (alertAudioRef.current) playAlertPing(alertAudioRef.current);
+          }
+        }
+        seenOrderIdsRef.current = new Set(latestOrders.map((order) => order.id));
+      } catch {
+        // A temporary read error must not tear down the dashboard's realtime listener.
+      } finally {
+        refreshing = false;
+        if (active && refreshPending) {
+          refreshPending = false;
+          void refreshOrders();
+        }
+      }
+    };
+
+    const startSubscription = async () => {
+      // Establish a baseline first; existing orders must not appear as new alerts on login.
+      try {
+        const existingOrders = await listOrders(restaurantId);
+        if (!active) return;
+        seenOrderIdsRef.current = new Set(existingOrders.map((order) => order.id));
+      } catch {
+        // The first successful realtime refresh will establish the baseline if loading fails.
+      }
+      if (!active) return;
+
+      channel = supabase
+        .channel(`host-orders-${restaurantId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'orders',
+            filter: `restaurant_id=eq.${restaurantId}`,
+          },
+          () => { void refreshOrders(); }
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: 'UPDATE',
+            schema: 'public',
+            table: 'orders',
+            filter: `restaurant_id=eq.${restaurantId}`,
+          },
+          () => { void refreshOrders(); }
+        )
+        .subscribe((status) => {
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            void refreshOrders();
+          }
+        });
+    };
+
+    void startSubscription();
+    return () => {
+      active = false;
+      seenOrderIdsRef.current = null;
+      if (channel) void supabase.removeChannel(channel);
+    };
+  }, [restaurantId, alertAudioRef]);
 
   async function saveRestaurant(patch: Pick<RestaurantPortal, 'name' | 'city' | 'welcome' | 'timezone' | 'currency'>) {
     if (!portal) return;
@@ -102,6 +201,21 @@ export function HostDashboard({ onLogout }: HostDashboardProps) {
     setView('event-detail');
   }
 
+  function openOrder(order: Order) {
+    setSelectedOrder(order);
+    setSelectedOrderId(order.id);
+    setView('order-detail');
+  }
+
+  function openOrderAlert(order: Order) {
+    if (portal) {
+      void markOrdersOpened(portal.id, [order.id]).catch(() => {
+        // The global alert remains dismissible even if the opened marker cannot be saved.
+      });
+    }
+    openOrder(order);
+  }
+
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-cream-100">
@@ -128,6 +242,7 @@ export function HostDashboard({ onLogout }: HostDashboardProps) {
   }
 
   return (
+    <>
     <HostShell
       active={view}
       onSelect={(v) => {
@@ -186,12 +301,7 @@ export function HostDashboard({ onLogout }: HostDashboardProps) {
       {view === 'orders' ? (
         <OrdersView
           restaurant={portal}
-          alertAudioRef={alertAudioRef}
-          onOpenOrder={(order) => {
-            setSelectedOrder(order);
-            setSelectedOrderId(order.id);
-            setView('order-detail');
-          }}
+          onOpenOrder={openOrder}
         />
       ) : null}
 
@@ -240,5 +350,26 @@ export function HostDashboard({ onLogout }: HostDashboardProps) {
         />
       ) : null}
     </HostShell>
+      {orderAlerts.length > 0 ? (
+        <div
+          className="pointer-events-none fixed left-4 right-4 top-4 z-[100] mx-auto flex max-w-lg flex-col gap-2 sm:left-auto sm:right-6 sm:w-[min(26rem,calc(100vw-3rem))]"
+          role="status"
+          aria-live="polite"
+        >
+          {orderAlerts.map((order) => (
+            <div key={order.id} className="pointer-events-auto">
+              <OrderAlertBanner
+                order={order}
+                scopeTitle={orderScopeTitle(order, departments, events)}
+                onOpen={openOrderAlert}
+                onDismiss={(orderId) => {
+                  setOrderAlerts((current) => current.filter((item) => item.id !== orderId));
+                }}
+              />
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </>
   );
 }

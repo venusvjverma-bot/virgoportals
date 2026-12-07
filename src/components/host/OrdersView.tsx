@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef, type RefObject } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { Loader2, ShoppingBag, ChevronDown, ChevronRight, Search, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import {
@@ -10,12 +10,9 @@ import {
   nextStatus,
   STATUS_FLOW,
   groupOrdersByScope,
-  orderScopeTitle,
 } from '@/lib/orders';
 import { listDepartments } from '@/lib/departments';
 import { listEvents } from '@/lib/events';
-import { playAlertPing } from '@/lib/orderAlertSound';
-import { OrderAlertBanner } from '@/components/host/OrderAlertBanner';
 import type { Department, EventItem, Order, OrderStatus, RestaurantPortal } from '@/types';
 import { cn } from '@/lib/cn';
 
@@ -56,10 +53,9 @@ function saveLocationFilter(restaurantId: string, filter: 'all' | Set<string>): 
 interface OrdersViewProps {
   restaurant: RestaurantPortal;
   onOpenOrder: (order: Order) => void;
-  alertAudioRef: RefObject<AudioContext | null>;
 }
 
-export function OrdersView({ restaurant, onOpenOrder, alertAudioRef }: OrdersViewProps) {
+export function OrdersView({ restaurant, onOpenOrder }: OrdersViewProps) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -71,21 +67,15 @@ export function OrdersView({ restaurant, onOpenOrder, alertAudioRef }: OrdersVie
   const [openedIds, setOpenedIds] = useState<Set<string>>(() => new Set());
   const [departments, setDepartments] = useState<Department[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
-  const [alerts, setAlerts] = useState<Order[]>([]);
   const [expandedDates, setExpandedDates] = useState<Set<string>>(() => new Set());
 
   const hasLoadedRef = useRef(false);
   const loadingRef = useRef(false);
   const pendingRef = useRef(false);
-  const seenOrderIdsRef = useRef<Set<string> | null>(null);
 
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const channelHealthyRef = useRef(false);
   const channelGenRef = useRef(0);
-
-  const dismissAlert = useCallback((orderId: string) => {
-    setAlerts((current) => current.filter((order) => order.id !== orderId));
-  }, []);
 
   const load = useCallback(async () => {
     if (loadingRef.current) {
@@ -108,15 +98,6 @@ export function OrdersView({ restaurant, onOpenOrder, alertAudioRef }: OrdersVie
       setError(null);
       hasLoadedRef.current = true;
 
-      const seen = seenOrderIdsRef.current;
-      if (seen) {
-        const fresh = data.filter((order) => !seen.has(order.id));
-        if (fresh.length > 0) {
-          setAlerts((current) => [...current, ...fresh]);
-          if (alertAudioRef.current) playAlertPing(alertAudioRef.current);
-        }
-      }
-      seenOrderIdsRef.current = new Set(data.map((order) => order.id));
     } catch (err) {
       if (!hasLoadedRef.current) {
         setError(err instanceof Error ? err.message : 'Could not load orders.');
@@ -129,7 +110,7 @@ export function OrdersView({ restaurant, onOpenOrder, alertAudioRef }: OrdersVie
         void load();
       }
     }
-  }, [restaurant.id, alertAudioRef]);
+  }, [restaurant.id]);
 
   useEffect(() => {
     load();
@@ -348,20 +329,6 @@ export function OrdersView({ restaurant, onOpenOrder, alertAudioRef }: OrdersVie
 
   return (
     <div className="space-y-6">
-      {alerts.length > 0 ? (
-        <div className="space-y-2" role="status" aria-live="polite">
-          {alerts.map((alert) => (
-            <OrderAlertBanner
-              key={alert.id}
-              order={alert}
-              scopeTitle={orderScopeTitle(alert, departments, events)}
-              onOpen={handleOpenOrder}
-              onDismiss={dismissAlert}
-            />
-          ))}
-        </div>
-      ) : null}
-
       {/* Unopened counter */}
       <div className="flex items-center gap-2">
         <span
