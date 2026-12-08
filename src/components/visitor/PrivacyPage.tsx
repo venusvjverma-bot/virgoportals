@@ -1,6 +1,6 @@
 import { ArrowLeft } from 'lucide-react';
 
-const PROVIDER_CONTACT_EMAIL = 'support@example.com'; // TODO: replace with the provider's official support email before publication
+const PROVIDER_CONTACT_EMAIL = 'contact@virgoimagination.com';
 
 export function PrivacyPage({ onClose }: { onClose: () => void }) {
   return (
@@ -25,45 +25,90 @@ export function PrivacyPage({ onClose }: { onClose: () => void }) {
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-soft px-5 py-6">
         <div className="mx-auto max-w-lg space-y-5 pb-10">
           <p className="text-sm leading-relaxed text-ink-soft">
-            Last updated: 6 November 2026
+            Last updated: 8 December 2026
           </p>
+
+          <section className="space-y-2">
+            <h2 className="font-display text-base font-semibold text-ink">Who is responsible for your information?</h2>
+            <p className="text-sm leading-relaxed text-ink-soft">
+              Virgo Portals is operated by Virgo Imagination. You can contact the operator at{' '}
+              <a href={'mailto:' + PROVIDER_CONTACT_EMAIL} className="font-medium text-olive-700 underline underline-offset-2">
+                {PROVIDER_CONTACT_EMAIL}
+              </a>.
+            </p>
+            <p className="text-sm leading-relaxed text-ink-soft">
+              For information used to receive, prepare, fulfil and manage your restaurant order,
+              the restaurant or hotel providing the menu and order service is the Data Controller.
+              It decides why that order information is used. Virgo Imagination acts as the Data
+              Processor for those restaurant services and processes the information through Virgo
+              Portals on the restaurant's documented instructions.
+            </p>
+            <p className="text-sm leading-relaxed text-ink-soft">
+              Virgo Imagination separately acts as a Data Controller when it processes visitor IP
+              addresses and related rate-limit counters to protect the platform and prevent abuse.
+              You may contact Virgo Imagination about this processing or for help directing an
+              order-data request to the relevant restaurant.
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <h2 className="font-display text-base font-semibold text-ink">Why information is used and legal bases</h2>
+            <p className="text-sm leading-relaxed text-ink-soft">
+              For order information and the mobile number you provide at checkout, the restaurant
+              as Data Controller generally relies on GDPR Article 6(1)(b): taking steps at your
+              request before an order and performing the order contract, including contacting you
+              about that order. Where the restaurant must retain particular records to meet a
+              legal requirement, it may rely on Article 6(1)(c).
+            </p>
+            <p className="text-sm leading-relaxed text-ink-soft">
+              If you use the AI menu assistant, your messages and relevant basket context are
+              processed to answer your menu or order-related questions. The restaurant is
+              responsible for determining and documenting the legal basis for this assistant
+              processing. Article 6(1)(b) may apply where processing is necessary to respond to
+              your request in preparation for an order. Any use beyond that purpose requires the
+              restaurant to identify and document another applicable legal basis before it is used.
+            </p>
+            <p className="text-sm leading-relaxed text-ink-soft">
+              Virgo Imagination uses IP-based request limits to protect the public chat service
+              against excessive requests and abuse. For this separate platform-security purpose,
+              Virgo Imagination relies on its legitimate interest under GDPR Article 6(1)(f) in
+              maintaining the security and availability of the service.
+            </p>
+          </section>
 
           <section className="space-y-2">
             <h2 className="font-display text-base font-semibold text-ink">Browser storage</h2>
             <p className="text-sm leading-relaxed text-ink-soft">
-              Visitor Chat saves the following in your browser so the service works for you:
+              Visitor Chat stores information in your browser so the service can remember your
+              activity. This can include your chat conversation, basket contents, a reference to
+              your last confirmed order, and checkout or payment-return information used to prevent
+              duplicate submissions and restore the order flow after you return from Stripe.
             </p>
-            <ul className="list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-ink-soft marker:text-olive-600">
-              <li>Your chat conversation, so it is restored if you reload the page.</li>
-              <li>Your basket contents, so you do not lose your selected items.</li>
-              <li>A reference to your last confirmed order.</li>
-              <li>A temporary checkout key that prevents your order from being submitted twice.</li>
-            </ul>
             <p className="text-sm leading-relaxed text-ink-soft">
-              This browser storage is used only to provide the service you asked for. It is not
-              used for advertising, profiling or tracking, and Visitor Chat does not set any
-              cookies. Because only strictly necessary storage is used, no cookie consent is
-              required.
+              This information is stored using browser storage such as local storage or session
+              storage. It remains until it is cleared by Visitor Chat, the browsing session ends
+              where session storage is used, or you clear the site's data in your browser. The
+              Visitor Chat code does not use this information for advertising, profiling or
+              analytics. It does not set marketing or analytics cookies.
             </p>
           </section>
 
           <section className="space-y-2">
             <h2 className="font-display text-base font-semibold text-ink">AI chat processing</h2>
             <p className="text-sm leading-relaxed text-ink-soft">
-              When you send a message, it is transmitted to an external AI provider chosen by the
-              platform operator so that an AI response can be generated. Information about the
-              items in your basket may also be shared with the AI assistant as part of the
-              conversation, for example when you ask about your order so far.
+              When you send a message, the current message, relevant recent conversation history,
+              language selection and information about items in your basket may be sent to the
+              AI provider configured for Virgo Portals so that a response or suggestions can be
+              generated. Basket context can include item names, quantities, serving options,
+              variants, add-ons and customisation requests.
             </p>
             <p className="text-sm leading-relaxed text-ink-soft">
-              The AI assistant does not see the checkout page, your final order summary, your
-              mobile number, or the details of your confirmed order.
-            </p>
-            <p className="text-sm leading-relaxed text-ink-soft">
-              Virgo Portal does not save chat conversations in its database. Your conversation
-              history is kept only in your own browser, as described above. We cannot state what
-              the AI provider does with message data on its side; if you have questions about
-              this, please contact us using the details below.
+              The AI assistant does not receive your checkout mobile number, card details, or the
+              confirmed order record through the visitor-chat request. Virgo Imagination does not
+              store chat conversations in its order database; the chat history is retained in
+              your browser as described above. The AI provider is configured by the platform
+              operator and may change. Its own privacy terms and processing arrangements govern
+              its handling of the information it receives.
             </p>
           </section>
 
@@ -71,46 +116,92 @@ export function PrivacyPage({ onClose }: { onClose: () => void }) {
             <h2 className="font-display text-base font-semibold text-ink">Orders and your mobile number</h2>
             <p className="text-sm leading-relaxed text-ink-soft">
               You do not need an account, registration or login to use Visitor Chat. When you
-              check out, we ask for your mobile number so the restaurant can contact you about
-              your order.
+              check out, you are asked for your mobile number so the restaurant can contact you
+              about your order.
             </p>
             <p className="text-sm leading-relaxed text-ink-soft">
-              Your mobile number is stored in the platform's order database together with your
-              order details, and stays associated with that order. The restaurant (the "Host")
-              receives your mobile number and order details through Virgo Portal, and uses them
-              to prepare, fulfil and communicate about your order. Orders — including completed
-              and cancelled ones — remain in the database as historical records.
+              The platform order record can include your mobile number, restaurant and department
+              or event reference, order items and quantities, prices, serving options, variants,
+              add-ons, removed ingredients, additional requests, table or room details, tips,
+              service charges, total, currency, order status and payment status. The restaurant
+              receives the order information to prepare, fulfil and communicate about your order.
             </p>
           </section>
 
           <section className="space-y-2">
-            <h2 className="font-display text-base font-semibold text-ink">Third-party services</h2>
+            <h2 className="font-display text-base font-semibold text-ink">Online payments and Stripe</h2>
+            <p className="text-sm leading-relaxed text-ink-soft">
+              If you select Pay Online, you are redirected to Stripe's hosted Checkout page to
+              enter your card or other supported payment details. Virgo Portals sends Stripe the
+              order reference, restaurant reference, restaurant or resource display name, payment
+              amount and currency to create and verify the payment. The payment is then routed to
+              the restaurant's connected Stripe account through Stripe Connect.
+            </p>
+            <p className="text-sm leading-relaxed text-ink-soft">
+              Card details are entered on Stripe's hosted page and are not collected by the
+              Visitor Chat checkout form or stored in the Virgo Portals order database. Stripe
+              may act as a processor for payment services and as a separate controller for
+              processing it determines for purposes such as security, fraud prevention and legal
+              compliance. Stripe's privacy information is available at{' '}
+              <a href="https://stripe.com/privacy" target="_blank" rel="noreferrer" className="font-medium text-olive-700 underline underline-offset-2">
+                Stripe's Privacy Policy
+              </a>.
+            </p>
+            <p className="text-sm leading-relaxed text-ink-soft">
+              If you select Pay to Staff, payment is made directly to the restaurant staff and
+              the online Stripe Checkout flow is not used by Visitor Chat.
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <h2 className="font-display text-base font-semibold text-ink">Third-party services and order printing</h2>
             <ul className="list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-ink-soft marker:text-olive-600">
               <li>
                 Supabase provides the platform's backend, database and ordering infrastructure.
-                Order information and customer mobile numbers are stored in the platform
-                database. Visitor chat messages and basket context are sent to the configured AI
-                provider for responses; the AI provider does not receive checkout information or
-                confirmed order details.
+                Order information and customer mobile numbers are stored in the platform database.
+              </li>
+              <li>
+                The AI provider configured by the platform operator receives visitor messages,
+                recent conversation history and relevant basket context to generate replies or
+                suggestions. The provider may change depending on the platform configuration.
+              </li>
+              <li>
+                Stripe provides hosted online Checkout and payment processing when you choose
+                Pay Online, as described above.
               </li>
               <li>
                 Google Fonts serves the typefaces used on this page. When the page loads, your
                 browser contacts Google's servers to fetch them.
               </li>
+              <li>
+                Where a restaurant has enabled a local department printer, order-ticket
+                information, which can include your mobile number and order items, is sent to the
+                restaurant's configured printing queue for preparation.
+              </li>
             </ul>
             <p className="text-sm leading-relaxed text-ink-soft">
-              No analytics services, advertising pixels or marketing trackers are used in Visitor
-              Chat.
+              The Visitor Chat code does not use analytics services, advertising pixels or
+              marketing trackers.
             </p>
           </section>
 
           <section className="space-y-2">
-            <h2 className="font-display text-base font-semibold text-ink">How long we keep information</h2>
+            <h2 className="font-display text-base font-semibold text-ink">How long information is kept</h2>
             <p className="text-sm leading-relaxed text-ink-soft">
-              Your chat history and basket stay stored in your browser until you clear them in
-              Visitor Chat, or until you clear your browser's site data for this page. Order
-              records, together with the mobile numbers associated with them, remain in the
-              platform database as historical records.
+              Your chat history and basket remain in your browser until you clear them or clear
+              the site's browser data. The platform's Terms and Conditions state that visitor
+              information and order records are kept for at least one year. Order records and
+              associated mobile numbers may be retained longer where required by law or where
+              needed to handle a dispute or enforce legal claims.
+            </p>
+            <p className="text-sm leading-relaxed text-ink-soft">
+              IP-based rate-limit counters are stored in the platform database to enforce request
+              limits. A specific deletion period for those counters is not currently stated in
+              the platform's visitor-facing information.
+            </p>
+            <p className="text-sm leading-relaxed text-ink-soft">
+              The retention practices of the configured AI provider and Stripe are also subject
+              to their own privacy information and applicable service arrangements.
             </p>
           </section>
 
@@ -125,33 +216,37 @@ export function PrivacyPage({ onClose }: { onClose: () => void }) {
               <li>Have your information erased, where legally applicable.</li>
               <li>Restrict the processing of your information, where applicable.</li>
               <li>Object to processing, where applicable.</li>
+              <li>Receive certain information in a portable format, where applicable.</li>
+              <li>Withdraw consent where processing is based on consent.</li>
               <li>Lodge a complaint with your relevant data protection authority.</li>
             </ul>
             <p className="text-sm leading-relaxed text-ink-soft">
-              To submit a privacy-related request, contact the Virgo Portal provider at{' '}
+              For information used by a restaurant to manage your order, contact the restaurant
+              providing the service. You may also contact Virgo Imagination at{' '}
               <a
-                href={`mailto:${PROVIDER_CONTACT_EMAIL}`}
+                href={'mailto:' + PROVIDER_CONTACT_EMAIL}
                 className="font-medium text-olive-700 underline underline-offset-2 transition-colors duration-150 hover:text-olive-800"
               >
                 {PROVIDER_CONTACT_EMAIL}
               </a>
-              . Please note that your chat history and basket are stored only in your own
-              browser, which you can clear yourself at any time.
+              {' '}for assistance with a request. For IP-based platform-security processing,
+              contact Virgo Imagination directly. Your chat history and basket are stored in your
+              browser and can be cleared there at any time.
             </p>
           </section>
 
           <section className="space-y-2">
             <h2 className="font-display text-base font-semibold text-ink">Contact</h2>
             <p className="text-sm leading-relaxed text-ink-soft">
-              Virgo Portal is operated by its platform provider. For privacy questions, contact{' '}
+              Virgo Portals is operated by Virgo Imagination. For privacy questions about
+              platform-security processing, or for assistance contacting the restaurant
+              responsible for your order data, contact{' '}
               <a
-                href={`mailto:${PROVIDER_CONTACT_EMAIL}`}
+                href={'mailto:' + PROVIDER_CONTACT_EMAIL}
                 className="font-medium text-olive-700 underline underline-offset-2 transition-colors duration-150 hover:text-olive-800"
               >
                 {PROVIDER_CONTACT_EMAIL}
-              </a>
-              . Legal identity and business registration details will be published here when
-              confirmed.
+              </a>.
             </p>
           </section>
         </div>
