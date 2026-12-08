@@ -37,36 +37,44 @@ export function PrivacyPage({ onClose }: { onClose: () => void }) {
               </a>.
             </p>
             <p className="text-sm leading-relaxed text-ink-soft">
-              For information used to receive, prepare, fulfil and manage your restaurant order,
-              the restaurant or hotel providing the menu and order service is the Data Controller.
-              It decides why that order information is used. Virgo Imagination acts as the Data
-              Processor for those restaurant services and processes the information through Virgo
-              Portals on the restaurant's documented instructions.
+              Virgo Imagination collects and stores visitor information and order records in its
+              own Virgo Portals database. It decides to keep these records for its own order-record
+              system: to match an order to the correct guest and make the order record available
+              in Virgo Portals for tracking. This record-keeping is Virgo Imagination's own
+              purpose. It is not done only because a restaurant asks Virgo to store the data, and
+              it does not depend on the restaurant's internal database. For this processing,
+              Virgo Imagination acts as the Data Controller under the GDPR.
             </p>
             <p className="text-sm leading-relaxed text-ink-soft">
-              Virgo Imagination separately acts as a Data Controller when it processes visitor IP
+              Restaurants access relevant order details in Virgo Portals so they can track orders
+              and prepare and fulfil them. A restaurant does not decide Virgo Imagination's
+              independent purpose or retention period. The restaurant remains responsible for
+              its own handling of information when carrying out restaurant services.
+            </p>
+            <p className="text-sm leading-relaxed text-ink-soft">
+              Virgo Imagination also acts as a Data Controller when it processes visitor IP
               addresses and related rate-limit counters to protect the platform and prevent abuse.
-              You may contact Virgo Imagination about this processing or for help directing an
-              order-data request to the relevant restaurant.
             </p>
           </section>
 
           <section className="space-y-2">
             <h2 className="font-display text-base font-semibold text-ink">Why information is used and legal bases</h2>
             <p className="text-sm leading-relaxed text-ink-soft">
-              For order information and the mobile number you provide at checkout, the restaurant
-              as Data Controller generally relies on GDPR Article 6(1)(b): taking steps at your
-              request before an order and performing the order contract, including contacting you
-              about that order. Where the restaurant must retain particular records to meet a
-              legal requirement, it may rely on Article 6(1)(c).
+              Virgo Imagination uses order information, including the mobile number you provide
+              at checkout, to receive and record your order, match the record to the correct guest,
+              make the order record available in Virgo Portals for tracking, and help investigate
+              order or payment questions. Processing needed to provide the ordering service you
+              request is based on GDPR Article 6(1)(b). Virgo Imagination also keeps its own
+              order records for at least one year. For this record-keeping purpose, it relies on
+              its legitimate interests under Article 6(1)(f), which must not be overridden by
+              your rights and interests.
             </p>
             <p className="text-sm leading-relaxed text-ink-soft">
-              If you use the AI menu assistant, your messages and relevant basket context are
-              processed to answer your menu or order-related questions. The restaurant is
-              responsible for determining and documenting the legal basis for this assistant
-              processing. Article 6(1)(b) may apply where processing is necessary to respond to
-              your request in preparation for an order. Any use beyond that purpose requires the
-              restaurant to identify and document another applicable legal basis before it is used.
+              If you use the AI menu assistant, Virgo Imagination processes your messages and
+              relevant basket context to provide menu or order-related responses. Where this
+              processing is necessary to provide the assistant service you request, the legal
+              basis is GDPR Article 6(1)(b). The configured AI provider receives the information
+              needed to generate a response, as explained below.
             </p>
             <p className="text-sm leading-relaxed text-ink-soft">
               Virgo Imagination uses IP-based request limits to protect the public chat service
@@ -116,15 +124,16 @@ export function PrivacyPage({ onClose }: { onClose: () => void }) {
             <h2 className="font-display text-base font-semibold text-ink">Orders and your mobile number</h2>
             <p className="text-sm leading-relaxed text-ink-soft">
               You do not need an account, registration or login to use Visitor Chat. When you
-              check out, you are asked for your mobile number so the restaurant can contact you
-              about your order.
+              check out, Virgo Portals asks for your mobile number as part of the order record
+              so the order can be matched to the correct guest.
             </p>
             <p className="text-sm leading-relaxed text-ink-soft">
               The platform order record can include your mobile number, restaurant and department
               or event reference, order items and quantities, prices, serving options, variants,
               add-ons, removed ingredients, additional requests, table or room details, tips,
-              service charges, total, currency, order status and payment status. The restaurant
-              receives the order information to prepare, fulfil and communicate about your order.
+              service charges, total, currency, order status and payment status. Virgo Imagination
+              stores this record in its own platform database. Relevant order details are made
+              available to the restaurant through Virgo Portals so it can track and fulfil orders.
             </p>
           </section>
 
@@ -221,26 +230,28 @@ export function PrivacyPage({ onClose }: { onClose: () => void }) {
               <li>Lodge a complaint with your relevant data protection authority.</li>
             </ul>
             <p className="text-sm leading-relaxed text-ink-soft">
-              For information used by a restaurant to manage your order, contact the restaurant
-              providing the service. You may also contact Virgo Imagination at{' '}
+              For access, correction, deletion or other privacy requests relating to visitor
+              information and order records stored by Virgo Portals, contact Virgo Imagination
+              directly at{' '}
               <a
                 href={'mailto:' + PROVIDER_CONTACT_EMAIL}
                 className="font-medium text-olive-700 underline underline-offset-2 transition-colors duration-150 hover:text-olive-800"
               >
                 {PROVIDER_CONTACT_EMAIL}
-              </a>
-              {' '}for assistance with a request. For IP-based platform-security processing,
-              contact Virgo Imagination directly. Your chat history and basket are stored in your
-              browser and can be cleared there at any time.
+              </a>.
+              {' '}Virgo Imagination handles requests relating to its own processing. Your chat
+              history and basket are stored in your browser and can be cleared there at any time.
+              A restaurant may have separate obligations for any information it uses in its own
+              restaurant operations.
             </p>
           </section>
 
           <section className="space-y-2">
             <h2 className="font-display text-base font-semibold text-ink">Contact</h2>
             <p className="text-sm leading-relaxed text-ink-soft">
-              Virgo Portals is operated by Virgo Imagination. For privacy questions about
-              platform-security processing, or for assistance contacting the restaurant
-              responsible for your order data, contact{' '}
+              Virgo Portals is operated by Virgo Imagination. For privacy questions or requests
+              about visitor information and order records stored by Virgo Portals, contact Virgo
+              Imagination at{' '}
               <a
                 href={'mailto:' + PROVIDER_CONTACT_EMAIL}
                 className="font-medium text-olive-700 underline underline-offset-2 transition-colors duration-150 hover:text-olive-800"
