@@ -16,6 +16,7 @@ import { OrderDetailView } from '@/components/host/OrderDetailView';
 import { ReportsView } from '@/components/host/ReportsView';
 import { PrinterSetupView } from '@/components/host/PrinterSetupView';
 import { ConnectGatewayView } from '@/components/host/ConnectGatewayView';
+import { SettingsView } from '@/components/host/SettingsView';
 import { Button } from '@/components/ui/Button';
 import { Notice } from '@/components/ui/Notice';
 import { getOwnPortal, updatePortal } from '@/lib/portal';
@@ -297,6 +298,8 @@ export function HostDashboard({ onLogout }: HostDashboardProps) {
       ) : null}
 
       {view === 'connect-gateway' ? <ConnectGatewayView restaurant={portal} /> : null}
+
+      {view === 'settings' ? <SettingsView /> : null}
 
       {view === 'orders' ? (
         <OrdersView
