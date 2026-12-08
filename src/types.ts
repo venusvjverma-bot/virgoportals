@@ -202,6 +202,7 @@ export type HostView =
   | 'reports'
   | 'printer-setup'
   | 'connect-gateway'
+  | 'settings'
   | 'order-detail'
   | 'department-detail'
   | 'event-detail';
