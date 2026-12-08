@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BarChart3, Calendar, CreditCard, Landmark, LayoutGrid, LogOut, Menu, Printer, QrCode, ScrollText, ShoppingBag, Sparkles, Store, X } from 'lucide-react';
+import { BarChart3, Calendar, CreditCard, Landmark, LayoutGrid, LogOut, Menu, Printer, QrCode, ScrollText, Settings, ShoppingBag, Sparkles, Store, X } from 'lucide-react';
 import { LogoMark } from '@/components/Logo';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/cn';
@@ -20,6 +20,7 @@ const NAV: NavItem[] = [
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   { id: 'printer-setup', label: 'Printer Setup', icon: Printer },
   { id: 'connect-gateway', label: 'Connect Gateway', icon: Landmark },
+  { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
 const TITLES: Partial<Record<HostView, { title: string; subtitle: string }>> = {
@@ -29,6 +30,7 @@ const TITLES: Partial<Record<HostView, { title: string; subtitle: string }>> = {
   reports: { title: 'Reports', subtitle: 'Department sessions and order totals.' },
   'printer-setup': { title: 'Printer Setup', subtitle: 'Install the printing app and connect your receipt printers.' },
   'connect-gateway': { title: 'Connect Gateway', subtitle: 'Receive payouts through Stripe, connected to your restaurant.' },
+  settings: { title: 'Settings', subtitle: 'Manage your host account settings.' },
 };
 
 interface HostShellProps {
