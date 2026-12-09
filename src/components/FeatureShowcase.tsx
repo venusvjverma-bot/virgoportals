@@ -1,8 +1,12 @@
+import { motion, useReducedMotion } from 'motion/react';
+
 interface Feature {
   title: string;
   description: string;
   icon: string;
 }
+
+const EASE = [0.22, 1, 0.36, 1] as const;
 
 const FEATURES: Feature[] = [
   {
@@ -56,6 +60,8 @@ const FEATURES: Feature[] = [
 ];
 
 export function FeatureShowcase() {
+  const reduce = useReducedMotion();
+
   return (
     <section aria-labelledby="platform-features-heading" className="mt-12">
       <h2
@@ -65,9 +71,13 @@ export function FeatureShowcase() {
         How Virgo Portals works
       </h2>
       <div className="mt-8 grid gap-5 sm:grid-cols-2">
-        {FEATURES.map((feature) => (
-          <article
+        {FEATURES.map((feature, index) => (
+          <motion.article
             key={feature.title}
+            initial={reduce ? false : { opacity: 0, y: 28 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, margin: '-60px' }}
+            transition={{ duration: 0.7, delay: index * 0.06, ease: EASE }}
             className="group flex gap-5 rounded-3xl bg-white p-6 shadow-soft ring-1 ring-cream-200/80 transition duration-300 hover:-translate-y-1 hover:shadow-lift"
           >
             <img
@@ -81,7 +91,7 @@ export function FeatureShowcase() {
               <h3 className="text-base font-semibold leading-snug text-ink">{feature.title}</h3>
               <p className="mt-2 text-sm leading-relaxed text-ink-muted">{feature.description}</p>
             </div>
-          </article>
+          </motion.article>
         ))}
       </div>
     </section>

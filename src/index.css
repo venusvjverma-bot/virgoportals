@@ -123,6 +123,10 @@
     .animate-bubble-pulse {
       animation: none !important;
     }
+
+    .animate-shake {
+      animation: none !important;
+    }
   }
 }
 

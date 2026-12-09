@@ -100,6 +100,11 @@ export default {
           '0%, 100%': { opacity: '1', boxShadow: '0 0 0 0 rgba(101, 117, 84, 0.4)' },
           '50%': { opacity: '0.85', boxShadow: '0 0 0 5px rgba(101, 117, 84, 0)' },
         },
+        shake: {
+          '0%, 100%': { transform: 'translateX(0)' },
+          '10%, 30%, 50%, 70%, 90%': { transform: 'translateX(-6px)' },
+          '20%, 40%, 60%, 80%': { transform: 'translateX(6px)' },
+        },
       },
       animation: {
         'fade-in': 'fade-in 0.4s cubic-bezier(0.22, 1, 0.36, 1) both',
@@ -108,6 +113,7 @@ export default {
         'fade-out': 'fade-out 0.4s ease-in both',
         wave: 'wave 2.5s ease-in-out infinite',
         'pulse-dot': 'pulse-dot 2.5s ease-in-out infinite',
+        shake: 'shake 0.45s ease-in-out both',
       },
     },
   },
