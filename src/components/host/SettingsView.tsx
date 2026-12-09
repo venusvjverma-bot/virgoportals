@@ -35,39 +35,40 @@ function SettingRow({ icon: Icon, title, description, danger = false, onClick, a
       type="button"
       onClick={onClick}
       disabled={!onClick}
-      className={`flex w-full items-start gap-4 px-5 py-5 text-left transition-colors sm:px-6 ${
-        onClick ? 'cursor-pointer hover:bg-cream-50' : 'cursor-default'
+      className={`group flex w-full items-start gap-4 px-5 py-6 text-left transition-colors sm:gap-5 sm:px-6 ${
+        onClick ? 'cursor-pointer hover:bg-cream-50/70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-olive-600' : 'cursor-default'
       }`}
     >
       <div
-        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
-          danger ? 'bg-error-50 text-error-600' : 'bg-cream-100 text-olive-700'
+        className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl ${
+          danger ? 'bg-error-50 text-error-600' : 'bg-olive-50 text-olive-700'
         }`}
       >
-        <Icon className="h-5 w-5" />
+        <Icon className="h-6 w-6" />
       </div>
 
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className={`text-sm font-semibold ${danger ? 'text-error-700' : 'text-ink'}`}>{title}</h3>
-          {!onClick ? (
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <h3 className={`text-base font-semibold ${danger ? 'text-error-700' : 'text-ink'}`}>{title}</h3>
+          {actionLabel ? (
+            <span className="inline-flex shrink-0 items-center rounded-xl border border-olive-700 px-3.5 py-2 text-xs font-semibold text-olive-700 transition-colors group-hover:bg-olive-50">
+              {actionLabel}
+            </span>
+          ) : !onClick ? (
             <span
-              className={`rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide ${
-                danger ? 'bg-error-50 text-error-600' : 'bg-cream-100 text-ink-muted'
+              className={`inline-flex shrink-0 items-center rounded-full px-3 py-1.5 text-xs font-medium ${
+                danger ? 'bg-error-100/70 text-error-700' : 'bg-cream-100 text-ink-muted'
               }`}
             >
-              Not available yet
+              Coming soon
             </span>
           ) : null}
         </div>
-        <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-ink-muted">{description}</p>
+        <p className="mt-1.5 max-w-2xl break-words text-sm leading-relaxed text-ink-muted">{description}</p>
       </div>
-
-      {actionLabel ? <span className="mt-1 text-xs font-medium text-olive-600">{actionLabel}</span> : null}
     </button>
   );
 }
-
 type EmailStep = 'password' | 'new-email' | 'pending';
 
 export function SettingsView() {
@@ -102,15 +103,15 @@ export function SettingsView() {
             <>
               <SettingRow
                 icon={Mail}
-                title="Reset email ID"
+                title="Login email"
                 description={`Current login email: ${currentEmail || '…'}`}
                 onClick={() => setEmailStep('password')}
-                actionLabel="Change"
+                actionLabel="Change email"
               />
               <SettingRow
                 icon={KeyRound}
                 title="Reset password"
-                description="Set a new password for your host account to help keep access to your portal secure."
+                description="Choose a new password for your Host account. Password reset will be available soon."
               />
             </>
           ) : (
@@ -135,11 +136,11 @@ export function SettingsView() {
           </p>
         </div>
 
-        <div className="overflow-hidden rounded-2xl border border-error-200 bg-white shadow-soft">
+        <div className="overflow-hidden rounded-2xl border border-error-200 bg-error-50/20 shadow-soft">
           <SettingRow
             icon={UserRoundX}
             title="Deactivate account"
-            description="This option will let you request deactivation of your host account. It is not active yet, and no account changes can be made from this screen."
+            description="Request to deactivate your Host account. This option is not available yet."
             danger
           />
         </div>
