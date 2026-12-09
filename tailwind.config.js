@@ -102,8 +102,8 @@ export default {
         },
         shake: {
           '0%, 100%': { transform: 'translateX(0)' },
-          '10%, 30%, 50%, 70%, 90%': { transform: 'translateX(-6px)' },
-          '20%, 40%, 60%, 80%': { transform: 'translateX(6px)' },
+          '10%, 30%, 50%, 70%, 90%': { transform: 'translateX(-3px)' },
+          '20%, 40%, 60%, 80%': { transform: 'translateX(3px)' },
         },
       },
       animation: {
@@ -113,7 +113,7 @@ export default {
         'fade-out': 'fade-out 0.4s ease-in both',
         wave: 'wave 2.5s ease-in-out infinite',
         'pulse-dot': 'pulse-dot 2.5s ease-in-out infinite',
-        shake: 'shake 0.45s ease-in-out both',
+        shake: 'shake 0.35s ease-in-out both',
       },
     },
   },
