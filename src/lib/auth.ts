@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { callFunction } from '@/lib/functions';
 import { adminWhoami } from '@/lib/adminApi';
 import type { Session } from '@/types';
 
@@ -65,6 +66,25 @@ export async function signIn(email: string, password: string): Promise<void> {
   }
 }
 
+/**
+ * Marks this host's restaurant email record as synchronized with the verified
+ * Auth email. Runs through a service-role edge function because the database
+ * guard deliberately blocks hosts from editing this column. Safe to call
+ * repeatedly — a missed sync self-heals on the next call.
+ */
+export async function syncRestaurantEmail(): Promise<void> {
+  await callFunction('host-account', { action: 'completeEmailChange' });
+}
+
+/** True when no other account already uses the requested email address. */
+export async function emailAvailable(email: string): Promise<boolean> {
+  const result = await callFunction<{ available: boolean }>('host-account', {
+    action: 'checkEmailAvailable',
+    email,
+  });
+  return result.available === true;
+}
+
 export async function signOut(): Promise<void> {
   await supabase.auth.signOut();
 }
@@ -104,6 +124,31 @@ export async function updatePassword(password: string): Promise<void> {
     15000
   );
   if (error) throw new Error(error.message);
+}
+
+export async function reauthenticate(password: string): Promise<void> {
+  const { data: userData } = await supabase.auth.getUser();
+  const email = userData.user?.email;
+  if (!email) throw new Error('You are signed out. Please sign in again.');
+  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error) throw new Error('That password is not correct.');
+}
+
+/**
+ * Starts the login email change. Supabase sends a confirmation link to the NEW
+ * email only; the old address stays the active login until it is confirmed.
+ */
+export async function changeLoginEmail(newEmail: string): Promise<void> {
+  const { error } = await withTimeout(
+    supabase.auth.updateUser({ email: newEmail.trim().toLowerCase() }),
+    15000
+  );
+  if (error) {
+    if (error.message === 'AuthApiError' || (error as { code?: string }).code === 'email_address_invalid') {
+      throw new Error('That email address was not accepted. Try a different address.');
+    }
+    throw new Error('The email change could not be started. Please try again.');
+  }
 }
 
 /** True when the current URL carries a Supabase recovery redirect. */

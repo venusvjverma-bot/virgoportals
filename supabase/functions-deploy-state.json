@@ -44,6 +44,10 @@
     "visitor-orders": {
       "hasChanged": false,
       "hash": "28d53959b1bfeb1ae3d41b056fa4c723c7913179c15017641ee9b9b7809a89b4"
+    },
+    "host-account": {
+      "hasChanged": false,
+      "hash": "9edf2f01425aadaa65fc9b65131f117537fd05ee3b7d2e3f6b8ed89f823cf362"
     }
   }
 }

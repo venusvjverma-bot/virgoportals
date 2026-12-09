@@ -1,15 +1,44 @@
-import { KeyRound, Mail, ShieldAlert, UserRoundX } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  KeyRound,
+  Loader2,
+  Mail,
+  MailCheck,
+  ShieldAlert,
+  ShieldCheck,
+  UserRoundX,
+} from 'lucide-react';
+import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Input';
+import { Notice } from '@/components/ui/Notice';
+import {
+  changeLoginEmail,
+  emailAvailable,
+  reauthenticate,
+  syncRestaurantEmail,
+} from '@/lib/auth';
+import { supabase } from '@/lib/supabase';
 
 interface SettingRowProps {
   icon: React.ComponentType<{ className?: string }>;
   title: string;
   description: string;
   danger?: boolean;
+  onClick?: () => void;
+  actionLabel?: string;
 }
 
-function SettingRow({ icon: Icon, title, description, danger = false }: SettingRowProps) {
+function SettingRow({ icon: Icon, title, description, danger = false, onClick, actionLabel }: SettingRowProps) {
   return (
-    <div className="flex items-start gap-4 px-5 py-5 sm:px-6">
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={!onClick}
+      className={`flex w-full items-start gap-4 px-5 py-5 text-left transition-colors sm:px-6 ${
+        onClick ? 'cursor-pointer hover:bg-cream-50' : 'cursor-default'
+      }`}
+    >
       <div
         className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
           danger ? 'bg-error-50 text-error-600' : 'bg-cream-100 text-olive-700'
@@ -20,49 +49,78 @@ function SettingRow({ icon: Icon, title, description, danger = false }: SettingR
 
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className={`text-sm font-semibold ${danger ? 'text-error-700' : 'text-ink'}`}>
-            {title}
-          </h3>
-          <span
-            className={`rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide ${
-              danger ? 'bg-error-50 text-error-600' : 'bg-cream-100 text-ink-muted'
-            }`}
-          >
-            Not available yet
-          </span>
+          <h3 className={`text-sm font-semibold ${danger ? 'text-error-700' : 'text-ink'}`}>{title}</h3>
+          {!onClick ? (
+            <span
+              className={`rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide ${
+                danger ? 'bg-error-50 text-error-600' : 'bg-cream-100 text-ink-muted'
+              }`}
+            >
+              Not available yet
+            </span>
+          ) : null}
         </div>
-        <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-ink-muted">
-          {description}
-        </p>
+        <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-ink-muted">{description}</p>
       </div>
-    </div>
+
+      {actionLabel ? <span className="mt-1 text-xs font-medium text-olive-600">{actionLabel}</span> : null}
+    </button>
   );
 }
 
+type EmailStep = 'password' | 'new-email' | 'pending';
+
 export function SettingsView() {
+  const [currentEmail, setCurrentEmail] = useState('');
+  const [emailStep, setEmailStep] = useState<EmailStep | null>(null);
+
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data }) => {
+      setCurrentEmail(data.user?.email ?? '');
+    });
+  }, []);
+
+  function closeFlow() {
+    setEmailStep(null);
+    supabase.auth.getUser().then(({ data }) => {
+      setCurrentEmail(data.user?.email ?? '');
+    });
+  }
+
   return (
     <div className="max-w-3xl space-y-8">
       <section className="space-y-3">
         <div>
-          <h2 className="font-display text-xl font-semibold tracking-tight text-ink">
-            Account settings
-          </h2>
+          <h2 className="font-display text-xl font-semibold tracking-tight text-ink">Account settings</h2>
           <p className="mt-1 text-sm leading-relaxed text-ink-muted">
             Manage the sign-in details used to access your Virgo Portals host account.
           </p>
         </div>
 
         <div className="overflow-hidden rounded-2xl bg-white shadow-soft ring-1 ring-cream-200/80 divide-y divide-cream-200/80">
-          <SettingRow
-            icon={Mail}
-            title="Reset email ID"
-            description="Change the email address you use to sign in. The new email address will need to be verified before it becomes active."
-          />
-          <SettingRow
-            icon={KeyRound}
-            title="Reset password"
-            description="Set a new password for your host account to help keep access to your portal secure."
-          />
+          {emailStep === null ? (
+            <>
+              <SettingRow
+                icon={Mail}
+                title="Reset email ID"
+                description={`Current login email: ${currentEmail || '…'}`}
+                onClick={() => setEmailStep('password')}
+                actionLabel="Change"
+              />
+              <SettingRow
+                icon={KeyRound}
+                title="Reset password"
+                description="Set a new password for your host account to help keep access to your portal secure."
+              />
+            </>
+          ) : (
+            <EmailChangeFlow
+              step={emailStep}
+              currentEmail={currentEmail}
+              onStep={setEmailStep}
+              onBack={closeFlow}
+            />
+          )}
         </div>
       </section>
 
@@ -70,9 +128,7 @@ export function SettingsView() {
         <div>
           <div className="flex items-center gap-2">
             <ShieldAlert className="h-5 w-5 text-error-600" />
-            <h2 className="font-display text-xl font-semibold tracking-tight text-error-700">
-              Danger zone
-            </h2>
+            <h2 className="font-display text-xl font-semibold tracking-tight text-error-700">Danger zone</h2>
           </div>
           <p className="mt-1 text-sm leading-relaxed text-ink-muted">
             Account actions that can affect your access to Virgo Portals.
@@ -88,6 +144,194 @@ export function SettingsView() {
           />
         </div>
       </section>
+    </div>
+  );
+}
+
+interface EmailChangeFlowProps {
+  step: EmailStep;
+  currentEmail: string;
+  onStep: (step: EmailStep) => void;
+  onBack: () => void;
+}
+
+function EmailChangeFlow({ step, currentEmail, onStep, onBack }: EmailChangeFlowProps) {
+  return (
+    <div className="px-5 py-5 sm:px-6">
+      <div className="flex items-start justify-between gap-3">
+        <StepHeader step={step} currentEmail={currentEmail} />
+        <Button variant="ghost" size="sm" type="button" onClick={onBack}>
+          <ArrowLeft className="h-4 w-4" />
+          Back
+        </Button>
+      </div>
+
+      {step === 'password' ? <PasswordStep onVerified={() => onStep('new-email')} /> : null}
+      {step === 'new-email' ? <NewEmailStep onSubmitted={() => onStep('pending')} /> : null}
+      {step === 'pending' ? <PendingStep /> : null}
+    </div>
+  );
+}
+
+function StepHeader({ step, currentEmail }: { step: EmailStep; currentEmail: string }) {
+  if (step === 'password') {
+    return (
+      <div>
+        <h3 className="text-sm font-semibold text-ink">Confirm it&apos;s you</h3>
+        <p className="mt-1 text-sm leading-relaxed text-ink-muted">
+          Enter the current password for {currentEmail || 'your account'} to continue.
+        </p>
+      </div>
+    );
+  }
+  if (step === 'new-email') {
+    return (
+      <div>
+        <h3 className="text-sm font-semibold text-ink">New email address</h3>
+        <p className="mt-1 text-sm leading-relaxed text-ink-muted">
+          We&apos;ll send a confirmation link to this address. Your current email stays active until you
+          confirm the change.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div>
+      <h3 className="text-sm font-semibold text-ink">Check your new inbox</h3>
+      <p className="mt-1 text-sm leading-relaxed text-ink-muted">
+        A confirmation link has been sent to your new email address. The change completes once you confirm
+        it.
+      </p>
+    </div>
+  );
+}
+
+function PasswordStep({ onVerified }: { onVerified: () => void }) {
+  const [password, setPassword] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!password || checking) return;
+    setChecking(true);
+    setError(null);
+    try {
+      await reauthenticate(password);
+      onVerified();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'That password is not correct.');
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="mt-5 space-y-5">
+      <Input
+        type="password"
+        autoComplete="current-password"
+        placeholder="Current password"
+        value={password}
+        onChange={(event) => {
+          setPassword(event.target.value);
+          if (error) setError(null);
+        }}
+      />
+
+      {error ? <Notice tone="error">{error}</Notice> : null}
+
+      <Button type="submit" disabled={!password || checking}>
+        {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+        {checking ? 'Checking…' : 'Continue'}
+      </Button>
+    </form>
+  );
+}
+
+function NewEmailStep({ onSubmitted }: { onSubmitted: () => void }) {
+  const [newEmail, setNewEmail] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const email = newEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError('Enter a valid email address.');
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const available = await emailAvailable(email);
+      if (!available) {
+        setError('That email address is already in use by another account.');
+        return;
+      }
+      await changeLoginEmail(email);
+      onSubmitted();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The email change could not be started.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="mt-5 space-y-5">
+      <Input
+        type="email"
+        autoComplete="email"
+        placeholder="name@restaurant.com"
+        value={newEmail}
+        onChange={(event) => {
+          setNewEmail(event.target.value);
+          if (error) setError(null);
+        }}
+      />
+
+      {error ? <Notice tone="error">{error}</Notice> : null}
+
+      <Button type="submit" disabled={!newEmail || submitting}>
+        {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
+        {submitting ? 'Sending…' : 'Send confirmation link'}
+      </Button>
+    </form>
+  );
+}
+
+function PendingStep() {
+  const [pendingEmail, setPendingEmail] = useState('');
+
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data }) => {
+      setPendingEmail(data.user?.new_email ?? '');
+    });
+    // The database sync is idempotent and attempted on every visit, so a
+    // confirmed change that failed to sync earlier self-heals here.
+    syncRestaurantEmail().catch(() => undefined);
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'USER_UPDATED') {
+        supabase.auth.getUser().then(({ data: userData }) => {
+          setPendingEmail(userData.user?.new_email ?? '');
+        });
+      }
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  return (
+    <div className="mt-5 space-y-5">
+      <Notice tone="info">
+        <span className="flex items-start gap-2">
+          <MailCheck className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            Until you confirm{pendingEmail ? ` at ${pendingEmail}` : ''}, keep using your current email to
+            sign in. If the link has expired, come back here and request a fresh one.
+          </span>
+        </span>
+      </Notice>
     </div>
   );
 }
