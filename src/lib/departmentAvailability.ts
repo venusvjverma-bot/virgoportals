@@ -16,8 +16,8 @@
 export type DepartmentAvailability = 'available' | 'schedule-closed' | 'manual-inactive';
 
 interface ScheduleShape {
-  openTime: string | null;
-  closeTime: string | null;
+  openTime?: string | null;
+  closeTime?: string | null;
 }
 
 function parseHhMm(value: string | null | undefined): { h: number; m: number } | null {

@@ -17,6 +17,7 @@ import {
   emailAvailable,
   reauthenticate,
   syncRestaurantEmail,
+  updatePassword,
 } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
 
@@ -70,10 +71,12 @@ function SettingRow({ icon: Icon, title, description, danger = false, onClick, a
   );
 }
 type EmailStep = 'password' | 'new-email' | 'pending';
+type PasswordFlowStep = 'password' | 'new' | 'done';
 
 export function SettingsView() {
   const [currentEmail, setCurrentEmail] = useState('');
   const [emailStep, setEmailStep] = useState<EmailStep | null>(null);
+  const [passwordStep, setPasswordStep] = useState<PasswordFlowStep | null>(null);
 
   useEffect(() => {
     supabase.auth.getUser().then(({ data }) => {
@@ -99,7 +102,16 @@ export function SettingsView() {
         </div>
 
         <div className="overflow-hidden rounded-2xl bg-white shadow-soft ring-1 ring-cream-200/80 divide-y divide-cream-200/80">
-          {emailStep === null ? (
+          {emailStep !== null ? (
+            <EmailChangeFlow
+              step={emailStep}
+              currentEmail={currentEmail}
+              onStep={setEmailStep}
+              onBack={closeFlow}
+            />
+          ) : passwordStep !== null ? (
+            <PasswordChangeFlow step={passwordStep} onStep={setPasswordStep} />
+          ) : (
             <>
               <SettingRow
                 icon={Mail}
@@ -111,16 +123,11 @@ export function SettingsView() {
               <SettingRow
                 icon={KeyRound}
                 title="Reset password"
-                description="Choose a new password for your Host account. Password reset will be available soon."
+                description="Choose a new password for your Host account."
+                onClick={() => setPasswordStep('password')}
+                actionLabel="Change password"
               />
             </>
-          ) : (
-            <EmailChangeFlow
-              step={emailStep}
-              currentEmail={currentEmail}
-              onStep={setEmailStep}
-              onBack={closeFlow}
-            />
           )}
         </div>
       </section>
@@ -299,6 +306,141 @@ function NewEmailStep({ onSubmitted }: { onSubmitted: () => void }) {
         {submitting ? 'Sending…' : 'Send confirmation link'}
       </Button>
     </form>
+  );
+}
+
+function PasswordChangeFlow({
+  step,
+  onStep,
+}: {
+  step: PasswordFlowStep;
+  onStep: (step: PasswordFlowStep | null) => void;
+}) {
+  return (
+    <div className="px-5 py-5 sm:px-6">
+      <div className="flex items-start justify-between gap-3">
+        <PasswordStepHeader step={step} />
+        {step !== 'done' ? (
+          <Button variant="ghost" size="sm" type="button" onClick={() => onStep(null)}>
+            <ArrowLeft className="h-4 w-4" />
+            Back
+          </Button>
+        ) : null}
+      </div>
+
+      {step === 'password' ? <PasswordStep onVerified={() => onStep('new')} /> : null}
+      {step === 'new' ? <NewPasswordStep onSaved={() => onStep('done')} /> : null}
+      {step === 'done' ? <PasswordDoneStep onBack={() => onStep(null)} /> : null}
+    </div>
+  );
+}
+
+function PasswordStepHeader({ step }: { step: PasswordFlowStep }) {
+  if (step === 'password') {
+    return (
+      <div>
+        <h3 className="text-sm font-semibold text-ink">Confirm it&apos;s you</h3>
+        <p className="mt-1 text-sm leading-relaxed text-ink-muted">
+          Enter your current password to continue.
+        </p>
+      </div>
+    );
+  }
+  if (step === 'new') {
+    return (
+      <div>
+        <h3 className="text-sm font-semibold text-ink">Choose a new password</h3>
+        <p className="mt-1 text-sm leading-relaxed text-ink-muted">
+          Pick something you have not used before. You stay signed in and the new password works right away.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div>
+      <h3 className="text-sm font-semibold text-ink">Password updated</h3>
+      <p className="mt-1 text-sm leading-relaxed text-ink-muted">
+        Your new password is active. Use it the next time you sign in.
+      </p>
+    </div>
+  );
+}
+
+function NewPasswordStep({ onSaved }: { onSaved: () => void }) {
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    if (password.length < 8) {
+      setError('Choose a password of at least 8 characters.');
+      return;
+    }
+    if (password !== confirm) {
+      setError('The two passwords do not match.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await updatePassword(password);
+      onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The password could not be updated. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="mt-5 space-y-5">
+      <Input
+        type="password"
+        autoComplete="new-password"
+        placeholder="New password (at least 8 characters)"
+        value={password}
+        onChange={(event) => {
+          setPassword(event.target.value);
+          if (error) setError(null);
+        }}
+      />
+      <Input
+        type="password"
+        autoComplete="new-password"
+        placeholder="Confirm new password"
+        value={confirm}
+        onChange={(event) => {
+          setConfirm(event.target.value);
+          if (error) setError(null);
+        }}
+      />
+
+      {error ? <Notice tone="error">{error}</Notice> : null}
+
+      <Button type="submit" disabled={!password || !confirm || saving}>
+        {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+        {saving ? 'Saving…' : 'Save new password'}
+      </Button>
+    </form>
+  );
+}
+
+function PasswordDoneStep({ onBack }: { onBack: () => void }) {
+  return (
+    <div className="mt-5 space-y-5">
+      <Notice tone="success">
+        <span className="flex items-start gap-2">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>Your password has been changed. You are still signed in.</span>
+        </span>
+      </Notice>
+      <Button type="button" onClick={onBack}>
+        Back to settings
+      </Button>
+    </div>
   );
 }
 

@@ -39,5 +39,3 @@ export function clearReturnContext(): void {
     // ignore
   }
 }
-
-export type { CheckoutReturnContext };

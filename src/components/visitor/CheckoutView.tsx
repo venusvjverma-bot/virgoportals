@@ -319,7 +319,7 @@ export function CheckoutView({
       serviceLocationInvalid ||
       (anyServiceEnabled && !locationConfirmed);
 
-    if (resolvedPhoneError || customTipError || hasServiceLocationError) {
+    if (resolvedPhoneError || !normalizedMobile || customTipError || hasServiceLocationError) {
       setError(null);
       return;
     }

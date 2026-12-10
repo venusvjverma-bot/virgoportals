@@ -1,7 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import type { AddOnOption, Dish, DishServingOption, DishVariant, DishRemovableIngredient, RestaurantPortal, PublicResource, ResourceType } from '@/types';
 import type { DailyUsageRow } from '@/lib/dailyTokenUsage';
-import type { DishImageGenerationRow } from '@/lib/dishImageHistory';
+import type { DishImageGenerationRow, DishImageGenerationRowData } from '@/lib/dishImageHistory';
 
 const RESTAURANT_COLUMNS =
   'id, owner_email, name, city, welcome, system_prompt, status, created_at, timezone, currency, business_name, business_address';
