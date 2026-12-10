@@ -127,6 +127,10 @@
     .animate-shake {
       animation: none !important;
     }
+
+    .animate-card-in {
+      animation: none !important;
+    }
   }
 }
 

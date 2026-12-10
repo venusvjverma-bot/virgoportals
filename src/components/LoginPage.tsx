@@ -41,7 +41,7 @@ export function LoginPage({
   return (
     <>
     <AuthShell subtitle="Restaurant menu portals" animatedBg mascotUrl={mascotUrl()} wide>
-      <div className="mx-auto w-full max-w-md">
+      <div className="animate-card-in mx-auto w-full max-w-md">
         <div
           className={`rounded-3xl bg-white p-7 shadow-lift ring-1 ring-cream-200/80 sm:p-8${
             error ? ' animate-shake' : ''

@@ -105,6 +105,10 @@ export default {
           '10%, 30%, 50%, 70%, 90%': { transform: 'translateX(-3px)' },
           '20%, 40%, 60%, 80%': { transform: 'translateX(3px)' },
         },
+        'card-in': {
+          from: { opacity: '0', transform: 'translateY(16px) scale(0.98)' },
+          to: { opacity: '1', transform: 'translateY(0) scale(1)' },
+        },
       },
       animation: {
         'fade-in': 'fade-in 0.4s cubic-bezier(0.22, 1, 0.36, 1) both',
@@ -114,6 +118,7 @@ export default {
         wave: 'wave 2.5s ease-in-out infinite',
         'pulse-dot': 'pulse-dot 2.5s ease-in-out infinite',
         shake: 'shake 0.35s ease-in-out both',
+        'card-in': 'card-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both',
       },
     },
   },
