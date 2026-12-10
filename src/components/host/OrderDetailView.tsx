@@ -319,7 +319,7 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
       ) : null}
 
       {/* Items */}
-      <div className="overflow-hidden rounded-2xl bg-white shadow-soft ring-1 ring-cream-200">
+      <div className="overflow-hidden rounded-2xl bg-olive-50 shadow-soft ring-1 ring-cream-200">
         <div className="border-b border-cream-200 px-4 py-3">
           <h3 className="text-sm font-semibold text-ink">Items</h3>
         </div>
@@ -364,12 +364,12 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
                   </ul>
                 ) : null}
                 {item.removedIngredients ? (
-                  <p className="mt-0.5 text-xs font-medium text-ink-faint">
+                  <p className="mt-0.5 text-xs font-semibold text-ink-faint">
                     {item.removedIngredients}
                   </p>
                 ) : null}
                 {item.additionalRequest ? (
-                  <p className="mt-0.5 whitespace-pre-line text-xs font-medium text-olive-800">
+                  <p className="mt-0.5 whitespace-pre-line text-xs font-semibold text-olive-800">
                     Request: {item.additionalRequest}
                   </p>
                 ) : null}
