@@ -101,7 +101,7 @@ export function HostShell({
 
   return (
     <div className="min-h-screen bg-cream-100">
-      <style>{`@keyframes vp-bell-ring { 0%,100% { transform: rotate(0); } 15% { transform: rotate(16deg); } 30% { transform: rotate(-14deg); } 45% { transform: rotate(10deg); } 60% { transform: rotate(-7deg); } 75% { transform: rotate(3deg); } } .vp-bell-ring { animation: vp-bell-ring .8s ease-in-out; transform-origin: 50% 12%; }`}</style>
+      <style>{`@keyframes vp-bell-ring { 0%,100% { transform: rotate(0); } 15% { transform: rotate(16deg); } 30% { transform: rotate(-14deg); } 45% { transform: rotate(10deg); } 60% { transform: rotate(-7deg); } 75% { transform: rotate(3deg); } } .vp-bell-ring { animation: vp-bell-ring .8s ease-in-out; transform-origin: 50% 12%; } .vp-notification-dropdown { overscroll-behavior: contain; } @media (max-width: 639px) { .vp-notification-dropdown { position: fixed; top: 4.5rem; left: 1rem; right: 1rem; width: auto; max-height: calc(100dvh - 6rem); margin-top: 0; } }`}</style>
       {navOpen ? (
         <button
           aria-label="Close navigation"
@@ -178,7 +178,7 @@ export function HostShell({
                   ) : null}
                 </button>
                 {notificationsOpen ? (
-                  <div role="dialog" aria-label="New order notifications" className="absolute right-0 top-full z-50 mt-3 max-h-[min(70vh,32rem)] w-[min(23rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border border-cream-200 bg-white p-2 shadow-[0_18px_50px_rgba(31,37,25,0.18)] ring-1 ring-black/5">
+                  <div role="dialog" aria-label="New order notifications" className="vp-notification-dropdown absolute right-0 top-full z-50 mt-3 max-h-[min(70vh,32rem)] w-[min(23rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border border-cream-200 bg-white p-2 shadow-[0_18px_50px_rgba(31,37,25,0.18)] ring-1 ring-black/5">
                     <div className="flex items-center justify-between px-3 py-2">
                       <div>
                         <p className="text-sm font-semibold text-ink">New orders</p>
