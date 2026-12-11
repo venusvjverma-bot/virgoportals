@@ -483,13 +483,14 @@ export function SubscriptionView({ portal }: SubscriptionViewProps) {
           <p className="mt-3 text-sm text-ink-muted">No subscription payments yet.</p>
         ) : (
           <div className="mt-3 overflow-hidden rounded-2xl ring-1 ring-cream-200">
-            <table className="w-full text-left text-sm">
+            <div className="max-w-full overflow-x-auto overscroll-x-contain">
+              <table className="w-full min-w-[760px] text-left text-sm">
               <thead className="bg-cream-50 text-xs uppercase tracking-wide text-ink-faint">
                 <tr>
-                  <th className="px-4 py-3 font-medium">Date</th>
-                  <th className="px-4 py-3 font-medium">Type</th>
-                  <th className="px-4 py-3 font-medium">Item</th>
-                  <th className="px-4 py-3 font-medium">Amount</th>
+                  <th className="whitespace-nowrap px-4 py-3 font-medium">Date</th>
+                  <th className="whitespace-nowrap px-4 py-3 font-medium">Type</th>
+                  <th className="whitespace-nowrap px-4 py-3 font-medium">Item</th>
+                  <th className="whitespace-nowrap px-4 py-3 font-medium">Amount</th>
                   <th className="px-4 py-3 font-medium">Status</th>
                   <th className="px-4 py-3 font-medium">Reference</th>
                   <th className="px-4 py-3 font-medium sr-only">Receipt</th>
@@ -498,10 +499,10 @@ export function SubscriptionView({ portal }: SubscriptionViewProps) {
               <tbody className="divide-y divide-cream-200 bg-white">
                 {payments.map((p, i) => (
                   <tr key={`${p.type}-${p.createdAt}-${i}`}>
-                    <td className="px-4 py-3 text-ink">{formatDate(p.paidAt ?? p.createdAt, portal.timezone)}</td>
-                    <td className="px-4 py-3 text-ink">{PAYMENT_TYPE_LABELS[p.type]}</td>
-                    <td className="px-4 py-3 text-ink">{paymentItem(p)}</td>
-                    <td className="px-4 py-3 tabular-nums text-ink">{p.currency === 'USD' ? formatUsdLegacy(p.amountCents) : formatSekSafe(p.totalCents ?? p.amountCents)}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-ink">{formatDate(p.paidAt ?? p.createdAt, portal.timezone)}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-ink">{PAYMENT_TYPE_LABELS[p.type]}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-ink">{paymentItem(p)}</td>
+                    <td className="whitespace-nowrap px-4 py-3 tabular-nums text-ink">{p.currency === 'USD' ? formatUsdLegacy(p.amountCents) : formatSekSafe(p.totalCents ?? p.amountCents)}</td>
                     <td className="px-4 py-3">
                       <span
                         className={
@@ -545,7 +546,8 @@ export function SubscriptionView({ portal }: SubscriptionViewProps) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+              </table>
+            </div>
           </div>
         )}
       </section>
