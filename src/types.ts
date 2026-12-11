@@ -1,4 +1,4 @@
-export type Role = 'admin' | 'host' | 'no-portal';
+export type Role = 'admin' | 'host' | 'no-portal' | 'deactivated-host';
 
 export interface Session {
   userId: string;
@@ -32,7 +32,7 @@ export interface AdminModels {
   extractModel: ModelState;
 }
 
-export type HostStatus = 'Active' | 'Blocked';
+export type HostStatus = 'Active' | 'Blocked' | 'Deactivated';
 
 export interface Host {
   id: string;

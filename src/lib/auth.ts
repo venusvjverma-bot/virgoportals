@@ -35,11 +35,16 @@ export async function resolveSession(): Promise<Session | null> {
 
   const { data: owned } = await supabase
     .from('restaurants')
-    .select('id')
+    .select('id, status')
     .eq('owner_id', user.id)
     .maybeSingle();
 
-  if (owned) return { userId: user.id, email, role: 'host' };
+  // Raw status, not the visitor-facing mapping: a deactivated host must not be
+  // coerced back into the normal host role by the display fallback.
+  if (owned) {
+    const status = (owned as { id: string; status: string | null }).status;
+    return { userId: user.id, email, role: status === 'Deactivated' ? 'deactivated-host' : 'host' };
+  }
 
   try {
     if (await adminWhoami()) {
@@ -132,6 +137,41 @@ export async function reauthenticate(password: string): Promise<void> {
   if (!email) throw new Error('You are signed out. Please sign in again.');
   const { error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) throw new Error('That password is not correct.');
+}
+
+export interface DeactivationResult {
+  ok: boolean;
+  alreadyDeactivated?: boolean;
+  subscriptionCanceled?: boolean;
+  notice?: string | null;
+}
+
+/**
+ * Pre-flight check for the deactivation flow: password and Restaurant ID are
+ * both verified server-side before the final confirmation screen is shown.
+ * The full check runs again inside deactivateAccount, immediately before the
+ * database change.
+ */
+export async function verifyDeactivation(password: string, restaurantId: string): Promise<void> {
+  await callFunction('host-account', {
+    action: 'verifyDeactivation',
+    password,
+    restaurantId,
+  });
+}
+
+/**
+ * Host self-deactivation. Every check — password, Restaurant ID, outstanding
+ * orders — runs server-side; the browser only collects the inputs. The result
+ * reports subscription cancellation honestly: `subscriptionCanceled: false`
+ * means Stripe did not confirm and Admin must handle billing manually.
+ */
+export async function deactivateAccount(password: string, restaurantId: string): Promise<DeactivationResult> {
+  return callFunction<DeactivationResult>('host-account', {
+    action: 'deactivateAccount',
+    password,
+    restaurantId,
+  });
 }
 
 /**

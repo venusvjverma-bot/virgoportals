@@ -13,9 +13,10 @@ export interface DishImageGenerationRow {
 
 type DishImageGenerationRowData = {
   id: string;
-  target_type: string;
+  // Narrowed to the values the database CHECK constraints allow.
+  target_type: 'dish' | 'combo';
   target_name: string;
-  status: string;
+  status: 'pending' | 'succeeded' | 'failed';
   generation_id: string | null;
   credit_deducted: string | number;
   refunded: boolean;

@@ -194,7 +194,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
           const resource = await getPublicResource(resourceId, resourceType);
           if (!active) return;
           if (!resource) {
-            setLoadError('This menu was not found.');
+            setLoadError('This menu is currently unavailable.');
             return;
           }
           loaded = {
@@ -220,7 +220,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
           const portal: PublicPortal | null = await getPublicPortal(portalId);
           if (!active) return;
           if (!portal) {
-            setLoadError('This menu portal was not found.');
+            setLoadError('This menu portal is currently unavailable.');
             return;
           }
           loaded = {
@@ -1016,10 +1016,12 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
           <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-cream-100 text-olive-600">
             <UtensilsCrossed className="h-6 w-6" />
           </span>
-          <h1 className="font-display text-xl font-semibold text-ink">Menu not available</h1>
-          <Notice tone="error" className="text-left">
-            {loadError ?? 'This menu was not found.'}
-          </Notice>
+          <h1 className="font-display text-xl font-semibold text-ink">This menu portal is currently unavailable</h1>
+          <p className="text-sm leading-relaxed text-ink-muted">
+            This portal may be closed, paused, or deactivated. If you expected to order here, please
+            check with the restaurant directly.
+          </p>
+          {loadError ? <Notice tone="error" className="text-left">{loadError}</Notice> : null}
         </div>
       </div>
     );

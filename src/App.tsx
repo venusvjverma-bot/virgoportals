@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, lazy, Suspense, Component, type ReactNode } from 'react';
-import { Loader2 } from 'lucide-react';
+import { Loader2, UserRoundX } from 'lucide-react';
 import { AdminDashboard } from '@/components/admin/AdminDashboard';
 import { HostDashboard } from '@/components/host/HostDashboard';
 import { HostHome } from '@/components/HostHome';
@@ -57,6 +57,31 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { failed: bool
     }
     return this.props.children;
   }
+}
+
+/**
+ * Shown instead of any host screen once the restaurant's status is
+ * 'Deactivated'. Mid-session: the next token refresh re-resolves the session
+ * and lands the host here.
+ */
+function DeactivatedScreen({ onLogout }: { onLogout: () => void }) {
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center bg-cream-100 px-6 text-center">
+      <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-error-50 text-error-600">
+        <UserRoundX className="h-7 w-7" />
+      </span>
+      <h1 className="mt-4 font-display text-xl font-semibold tracking-tight text-ink">Account deactivated</h1>
+      <p className="mt-2 max-w-sm text-sm leading-relaxed text-ink-soft">
+        Your account is deactivated. Please contact Admin for more information.
+      </p>
+      <button
+        onClick={onLogout}
+        className="mt-6 rounded-full bg-olive-700 px-5 py-2 text-sm font-semibold text-white shadow-soft transition-colors hover:bg-olive-800"
+      >
+        Sign out
+      </button>
+    </div>
+  );
 }
 
 function App() {
@@ -260,6 +285,8 @@ function App() {
         <AdminDashboard onLogout={handleLogout} />
       ) : session.role === 'host' ? (
         <HostDashboard onLogout={handleLogout} />
+      ) : session.role === 'deactivated-host' ? (
+        <DeactivatedScreen onLogout={handleLogout} />
       ) : (
         <HostHome email={session.email} onLogout={handleLogout} />
       )}

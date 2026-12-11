@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  CalendarClock,
+  CreditCard,
   KeyRound,
   Loader2,
+  Lock,
   Mail,
   MailCheck,
   ShieldAlert,
@@ -12,6 +15,7 @@ import {
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Notice } from '@/components/ui/Notice';
+import { deactivateAccount, verifyDeactivation } from '@/lib/auth';
 import {
   changeLoginEmail,
   emailAvailable,
@@ -72,11 +76,13 @@ function SettingRow({ icon: Icon, title, description, danger = false, onClick, a
 }
 type EmailStep = 'password' | 'new-email' | 'pending';
 type PasswordFlowStep = 'password' | 'new' | 'done';
+type DeactivateStep = 'confirm' | 'info' | 'done';
 
 export function SettingsView() {
   const [currentEmail, setCurrentEmail] = useState('');
   const [emailStep, setEmailStep] = useState<EmailStep | null>(null);
   const [passwordStep, setPasswordStep] = useState<PasswordFlowStep | null>(null);
+  const [deactivateStep, setDeactivateStep] = useState<DeactivateStep | null>(null);
 
   useEffect(() => {
     supabase.auth.getUser().then(({ data }) => {
@@ -144,12 +150,18 @@ export function SettingsView() {
         </div>
 
         <div className="overflow-hidden rounded-2xl border border-error-200 bg-error-50/20 shadow-soft">
-          <SettingRow
-            icon={UserRoundX}
-            title="Deactivate account"
-            description="Request to deactivate your Host account. This option is not available yet."
-            danger
-          />
+          {deactivateStep !== null ? (
+            <DeactivationFlow step={deactivateStep} onStep={setDeactivateStep} />
+          ) : (
+            <SettingRow
+              icon={UserRoundX}
+              title="Deactivate account"
+              description="Permanently stop using Virgo Portals for your restaurant. All menus are taken offline and your subscription is cancelled."
+              danger
+              onClick={() => setDeactivateStep('confirm')}
+              actionLabel="Deactivate"
+            />
+          )}
         </div>
       </section>
     </div>
@@ -476,5 +488,245 @@ function PendingStep() {
         </span>
       </Notice>
     </div>
+  );
+}
+
+/**
+ * Host account deactivation. Step 1 verifies identity (password + Restaurant
+ * ID, both checked server-side by the edge function). Step 2 is the full info
+ * screen with a separate final confirmation. Step 3 reports the outcome —
+ * including an honest warning when Stripe could not confirm the cancellation.
+ */
+function DeactivationFlow({
+  step,
+  onStep,
+}: {
+  step: DeactivateStep;
+  onStep: (step: DeactivateStep | null) => void;
+}) {
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [deactivateError, setDeactivateError] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
+  const [result, setResult] = useState<{ subscriptionCanceled: boolean; notice: string | null } | null>(null);
+  const [credentials, setCredentials] = useState<{ password: string; restaurantId: string }>({
+    password: '',
+    restaurantId: '',
+  });
+
+  function close() {
+    onStep(null);
+  }
+
+  async function handleDeactivate() {
+    if (working) return;
+    setWorking(true);
+    setDeactivateError(null);
+    try {
+      const outcome = await deactivateAccount(credentials.password, credentials.restaurantId);
+      if (outcome.alreadyDeactivated) {
+        setResult({ subscriptionCanceled: true, notice: null });
+      } else {
+        setResult({
+          subscriptionCanceled: outcome.subscriptionCanceled !== false,
+          notice: outcome.notice ?? null,
+        });
+      }
+      onStep('done');
+    } catch (err) {
+      setDeactivateError(err instanceof Error ? err.message : 'The account could not be deactivated. Please try again.');
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  return (
+    <div className="px-5 py-5 sm:px-6">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-error-700">
+            {step === 'confirm' ? 'Deactivate your account' : step === 'info' ? 'Before you continue' : 'Account deactivated'}
+          </h3>
+          {step === 'confirm' ? (
+            <p className="mt-1 text-sm leading-relaxed text-ink-muted">
+              This is a serious action. Verify your identity to continue.
+            </p>
+          ) : null}
+        </div>
+        {step !== 'done' ? (
+          <Button variant="ghost" size="sm" type="button" onClick={close}>
+            <ArrowLeft className="h-4 w-4" />
+            Back
+          </Button>
+        ) : null}
+      </div>
+
+      {step === 'confirm' ? (
+        <DeactivateVerifyStep
+          onError={setVerifyError}
+          onVerified={(next) => {
+            setCredentials(next);
+            onStep('info');
+          }}
+        />
+      ) : null}
+
+      {verifyError ? <Notice tone="error" className="mt-4">{verifyError}</Notice> : null}
+
+      {step === 'info' ? (
+        <div className="mt-5 space-y-5">
+          <div className="space-y-3 rounded-2xl bg-white p-5 ring-1 ring-cream-200">
+            {[
+              'You will no longer be able to sign in to your host account.',
+              'Your QR menu portals will stop working for visitors immediately.',
+              'All departments and events will be archived. Their menus and settings are preserved and can be restored if you reactivate.',
+              'Your profile, order history, subscription and top-up history, and credits are all preserved.',
+              'Your Stripe Connect details are kept — nothing is disconnected or deleted.',
+              'Guest mobile numbers from past orders are preserved and belong to Virgo Portals.',
+              'Dish image history is archived, not deleted.',
+              'Your subscription is cancelled immediately. The paid period is not refunded. For a refund review, contact Admin.',
+              'To reactivate your account later, contact Admin.',
+            ].map((line) => (
+              <p key={line} className="flex items-start gap-2.5 text-sm leading-relaxed text-ink-soft">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-error-500" />
+                <span>{line}</span>
+              </p>
+            ))}
+          </div>
+
+          <Notice tone="info">
+            <span className="flex items-start gap-2">
+              <CalendarClock className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                Tip: deactivate your departments and events yourself about a day before deactivating, so
+                guests see the closure coming instead of an unavailable portal.
+              </span>
+            </span>
+          </Notice>
+
+          {deactivateError ? <Notice tone="error">{deactivateError}</Notice> : null}
+
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={close}
+              disabled={working}
+              className="sm:order-1"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={handleDeactivate}
+              disabled={working}
+              className="sm:order-2"
+            >
+              {working ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserRoundX className="h-4 w-4" />}
+              {working ? 'Deactivating…' : 'Deactivate my account'}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {step === 'done' && result ? (
+        <div className="mt-5 space-y-5">
+          {result.subscriptionCanceled ? (
+            <Notice tone="success">
+              <span className="flex items-start gap-2">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>
+                  Your account has been deactivated. Your subscription has been cancelled and will not
+                  renew.
+                </span>
+              </span>
+            </Notice>
+          ) : (
+            <Notice tone="error">
+              <span className="flex items-start gap-2">
+                <CreditCard className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>
+                  {result.notice ??
+                    'Your account is deactivated, but the subscription could not be cancelled automatically. Please contact Admin so billing can be stopped manually.'}
+                </span>
+              </span>
+            </Notice>
+          )}
+          <p className="text-sm leading-relaxed text-ink-muted">
+            You will now be signed out. To reactivate your account, please contact Admin.
+          </p>
+          <Button type="button" onClick={() => supabase.auth.signOut()}>
+            <Lock className="h-4 w-4" />
+            Sign out now
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function DeactivateVerifyStep({
+  onVerified,
+  onError,
+}: {
+  onVerified: (credentials: { password: string; restaurantId: string }) => void;
+  onError: (message: string | null) => void;
+}) {
+  const [password, setPassword] = useState('');
+  const [restaurantId, setRestaurantId] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!password || !restaurantId || checking) return;
+    setChecking(true);
+    setError(null);
+    onError(null);
+    try {
+      // Both factors are checked server-side before the info screen shows.
+      await verifyDeactivation(password, restaurantId.trim());
+      onVerified({ password, restaurantId: restaurantId.trim() });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'That password is not correct.';
+      setError(message);
+      onError(message);
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="mt-5 space-y-5">
+      <Input
+        type="password"
+        autoComplete="current-password"
+        placeholder="Current password"
+        value={password}
+        onChange={(event) => {
+          setPassword(event.target.value);
+          if (error) setError(null);
+        }}
+      />
+      <Input
+        type="text"
+        placeholder="Restaurant ID (from your portal link)"
+        value={restaurantId}
+        onChange={(event) => {
+          setRestaurantId(event.target.value);
+          if (error) setError(null);
+        }}
+      />
+      <p className="text-xs leading-relaxed text-ink-muted">
+        Your Restaurant ID is the long code in your visitor portal link. It is checked server-side, and
+        must match the account you are signed in to.
+      </p>
+
+      {error ? <Notice tone="error">{error}</Notice> : null}
+
+      <Button type="submit" disabled={!password || !restaurantId || checking}>
+        {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+        {checking ? 'Checking…' : 'Continue'}
+      </Button>
+    </form>
   );
 }
