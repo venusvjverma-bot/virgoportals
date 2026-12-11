@@ -716,10 +716,6 @@ function DeactivateVerifyStep({
           if (error) setError(null);
         }}
       />
-      <p className="text-xs leading-relaxed text-ink-muted">
-        Your Restaurant ID is the long code in your visitor portal link. It is checked server-side, and
-        must match the account you are signed in to.
-      </p>
 
       {error ? <Notice tone="error">{error}</Notice> : null}
 
