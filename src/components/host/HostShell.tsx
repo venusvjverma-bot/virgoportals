@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { BarChart3, Calendar, CreditCard, Landmark, LayoutGrid, LogOut, Menu, Printer, QrCode, ScrollText, Settings, ShoppingBag, Sparkles, Store, X } from 'lucide-react';
+import { Bell, BarChart3, Calendar, CreditCard, ChevronRight, Landmark, LayoutGrid, LogOut, Menu, Printer, QrCode, ScrollText, Settings, ShoppingBag, Sparkles, Store, X } from 'lucide-react';
 import { LogoMark } from '@/components/Logo';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/cn';
-import type { HostView } from '@/types';
+import { formatMinor, orderScopeTitle } from '@/lib/orders';
+import type { HostView, Order, Department, EventItem } from '@/types';
 
 interface NavItem {
   id: HostView;
@@ -39,6 +40,10 @@ interface HostShellProps {
   restaurantName: string;
   restaurantTimezone: string;
   onLogout: () => void;
+  notifications: Order[];
+  departments: Department[];
+  events: EventItem[];
+  onOpenNotification: (order: Order) => void;
   children: React.ReactNode;
 }
 
@@ -62,10 +67,17 @@ export function HostShell({
   restaurantName,
   restaurantTimezone,
   onLogout,
+  notifications,
+  departments,
+  events,
+  onOpenNotification,
   children,
 }: HostShellProps) {
   const [navOpen, setNavOpen] = useState(false);
   const [currentTime, setCurrentTime] = useState(() => new Date());
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [bellPulse, setBellPulse] = useState(0);
+  const [previousCount, setPreviousCount] = useState(notifications.length);
   const heading = TITLES[active] ?? { title: '', subtitle: '' };
 
   useEffect(() => {
@@ -73,8 +85,23 @@ export function HostShell({
     return () => window.clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    if (notifications.length > previousCount) setBellPulse((value) => value + 1);
+    setPreviousCount(notifications.length);
+  }, [notifications.length, previousCount]);
+
+  useEffect(() => {
+    if (!notificationsOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNotificationsOpen(false);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [notificationsOpen]);
+
   return (
     <div className="min-h-screen bg-cream-100">
+      <style>{`@keyframes vp-bell-ring { 0%,100% { transform: rotate(0); } 15% { transform: rotate(16deg); } 30% { transform: rotate(-14deg); } 45% { transform: rotate(10deg); } 60% { transform: rotate(-7deg); } 75% { transform: rotate(3deg); } } .vp-bell-ring { animation: vp-bell-ring .8s ease-in-out; transform-origin: 50% 12%; }`}</style>
       {navOpen ? (
         <button
           aria-label="Close navigation"
@@ -92,15 +119,9 @@ export function HostShell({
         <div className="flex items-center justify-between px-6 py-6">
           <div className="flex items-center gap-3">
             <LogoMark className="h-9 w-9 text-cream-100" />
-            <span className="font-display text-base font-semibold tracking-tight text-cream-100">
-              Virgo Portals
-            </span>
+            <span className="font-display text-base font-semibold tracking-tight text-cream-100">Virgo Portals</span>
           </div>
-          <button
-            onClick={() => setNavOpen(false)}
-            aria-label="Close navigation"
-            className="rounded-lg p-1.5 text-cream-200 transition-colors duration-200 hover:bg-white/10 hover:text-white lg:hidden"
-          >
+          <button onClick={() => setNavOpen(false)} aria-label="Close navigation" className="rounded-lg p-1.5 text-cream-200 transition-colors duration-200 hover:bg-white/10 hover:text-white lg:hidden">
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -115,31 +136,12 @@ export function HostShell({
             const Icon = item.icon;
             const isActive = item.id === active || (active === 'department-detail' && item.id === 'departments') || (active === 'event-detail' && item.id === 'events') || (active === 'order-detail' && item.id === 'orders');
             return (
-              <button
-                key={item.id}
-                onClick={() => {
-                  onSelect(item.id);
-                  setNavOpen(false);
-                }}
-                className={cn(
-                  'group relative flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition-all duration-200',
-                  isActive
-                    ? 'bg-white/10 text-white shadow-inset'
-                    : 'text-olive-100 hover:bg-white/10 hover:text-white'
-                )}
-              >
-                <span
-                  className={cn(
-                    'absolute left-0 h-6 w-1 rounded-r-full bg-cream-100 transition-opacity duration-200',
-                    isActive ? 'opacity-100' : 'opacity-0'
-                  )}
-                />
-                <Icon
-                  className={cn(
-                    'h-4 w-4 transition-transform duration-200 group-hover:scale-105',
-                    isActive ? 'text-cream-100' : 'text-olive-200'
-                  )}
-                />
+              <button key={item.id} onClick={() => { onSelect(item.id); setNavOpen(false); }} className={cn(
+                'group relative flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition-all duration-200',
+                isActive ? 'bg-white/10 text-white shadow-inset' : 'text-olive-100 hover:bg-white/10 hover:text-white'
+              )}>
+                <span className={cn('absolute left-0 h-6 w-1 rounded-r-full bg-cream-100 transition-opacity duration-200', isActive ? 'opacity-100' : 'opacity-0')} />
+                <Icon className={cn('h-4 w-4 transition-transform duration-200 group-hover:scale-105', isActive ? 'text-cream-100' : 'text-olive-200')} />
                 {item.label}
               </button>
             );
@@ -151,22 +153,72 @@ export function HostShell({
         <header className="sticky top-0 z-20 border-b border-cream-200 bg-cream-100/85 backdrop-blur">
           <div className="flex items-center justify-between gap-4 px-5 py-4 sm:px-8">
             <div className="flex items-center gap-3">
-              <button
-                onClick={() => setNavOpen(true)}
-                aria-label="Open navigation"
-                className="rounded-xl p-2 text-ink-soft transition-colors duration-200 hover:bg-cream-200 lg:hidden"
-              >
+              <button onClick={() => setNavOpen(true)} aria-label="Open navigation" className="rounded-xl p-2 text-ink-soft transition-colors duration-200 hover:bg-cream-200 lg:hidden">
                 <Menu className="h-5 w-5" />
               </button>
               <span className="inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-sm font-medium text-ink shadow-soft ring-1 ring-cream-200">
-                <span className="h-1.5 w-1.5 rounded-full bg-olive-500" />
-                Host
+                <span className="h-1.5 w-1.5 rounded-full bg-olive-500" />Host
               </span>
             </div>
-            <Button variant="secondary" size="sm" onClick={onLogout}>
-              <LogOut className="h-4 w-4" />
-              Logout
-            </Button>
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-label={notifications.length ? `Notifications, ${notifications.length} new orders` : 'Notifications'}
+                  aria-expanded={notificationsOpen}
+                  aria-haspopup="dialog"
+                  onClick={() => setNotificationsOpen((open) => !open)}
+                  className="relative inline-flex h-9 w-10 items-center justify-center rounded-xl border border-white/90 bg-gradient-to-b from-white to-cream-200 text-olive-800 shadow-[0_3px_0_rgba(74,85,55,0.12),0_5px_12px_rgba(34,40,25,0.10)] ring-1 ring-cream-300 transition hover:-translate-y-0.5 hover:shadow-[0_4px_0_rgba(74,85,55,0.14),0_7px_14px_rgba(34,40,25,0.12)] active:translate-y-0"
+                >
+                  <Bell key={bellPulse} className={cn('h-[18px] w-[18px]', bellPulse > 0 ? 'vp-bell-ring' : '')} strokeWidth={2.2} />
+                  {notifications.length > 0 ? (
+                    <span className="absolute -right-1.5 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-orange-600 px-1 text-[10px] font-bold leading-none text-white shadow-sm ring-2 ring-cream-100">
+                      {notifications.length > 99 ? '99+' : notifications.length}
+                    </span>
+                  ) : null}
+                </button>
+                {notificationsOpen ? (
+                  <div role="dialog" aria-label="New order notifications" className="absolute right-0 top-full z-50 mt-3 max-h-[min(70vh,32rem)] w-[min(23rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border border-cream-200 bg-white p-2 shadow-[0_18px_50px_rgba(31,37,25,0.18)] ring-1 ring-black/5">
+                    <div className="flex items-center justify-between px-3 py-2">
+                      <div>
+                        <p className="text-sm font-semibold text-ink">New orders</p>
+                        <p className="text-xs text-ink-faint">{notifications.length} unopened</p>
+                      </div>
+                      <button type="button" onClick={() => setNotificationsOpen(false)} aria-label="Close notifications" className="rounded-lg p-1.5 text-ink-faint hover:bg-cream-100 hover:text-ink"><X className="h-4 w-4" /></button>
+                    </div>
+                    {notifications.length === 0 ? (
+                      <div className="px-3 py-8 text-center">
+                        <Bell className="mx-auto h-7 w-7 text-ink-faint" />
+                        <p className="mt-2 text-sm font-medium text-ink">You're all caught up</p>
+                        <p className="mt-1 text-xs text-ink-faint">New visitor orders will appear here.</p>
+                      </div>
+                    ) : (
+                      <ul className="space-y-1">
+                        {notifications.map((order) => (
+                          <li key={order.id}>
+                            <button type="button" onClick={() => { setNotificationsOpen(false); onOpenNotification(order); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-cream-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-olive-500">
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-olive-50 text-olive-700 ring-1 ring-olive-100"><ShoppingBag className="h-4 w-4" /></span>
+                              <span className="min-w-0 flex-1">
+                                <span className="flex items-center justify-between gap-2">
+                                  <span className="truncate text-sm font-semibold text-ink">Order #{order.orderNumber}</span>
+                                  <span className="shrink-0 text-[11px] font-semibold text-orange-700">NEW</span>
+                                </span>
+                                <span className="mt-0.5 block truncate text-xs text-ink-muted">{orderScopeTitle(order, departments, events)} · {order.itemCount} {order.itemCount === 1 ? 'item' : 'items'}</span>
+                                <span className="mt-1 block text-xs font-medium text-ink">{formatMinor(order.totalMinor, order.currency)} <span className="font-normal text-ink-faint">· {new Date(order.createdAt).toLocaleString()}</span></span>
+                              </span>
+                              <ChevronRight className="h-4 w-4 shrink-0 text-ink-faint" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+              <Button variant="secondary" size="sm" onClick={onLogout}>
+                <LogOut className="h-4 w-4" />Logout
+              </Button>
+            </div>
           </div>
         </header>
 
@@ -174,14 +226,8 @@ export function HostShell({
           <div className="mx-auto max-w-5xl">
             {heading.title ? (
               <div className="mb-7">
-                {active === 'dashboard' ? (
-                  <p className="mb-2 text-xs text-ink-faint">
-                    {formatDashboardDateTime(currentTime, restaurantTimezone)}
-                  </p>
-                ) : null}
-                <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">
-                  {heading.title}
-                </h1>
+                {active === 'dashboard' ? <p className="mb-2 text-xs text-ink-faint">{formatDashboardDateTime(currentTime, restaurantTimezone)}</p> : null}
+                <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">{heading.title}</h1>
                 <p className="mt-1.5 text-sm text-ink-muted">{heading.subtitle}</p>
               </div>
             ) : null}
