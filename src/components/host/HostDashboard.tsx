@@ -20,7 +20,7 @@ import { Button } from '@/components/ui/Button';
 import { Notice } from '@/components/ui/Notice';
 import { getOwnPortal, updatePortal } from '@/lib/portal';
 import { supabase } from '@/lib/supabase';
-import { listOrders, markOrdersOpened, orderScopeTitle } from '@/lib/orders';
+import { listOrders, markOrdersOpened } from '@/lib/orders';
 import { listDepartments } from '@/lib/departments';
 import { listEvents } from '@/lib/events';
 import { playAlertPing, useOrderAlertAudio } from '@/lib/orderAlertSound';
@@ -128,7 +128,7 @@ export function HostDashboard({ onLogout }: HostDashboardProps) {
     };
 
     const startSubscription = async () => {
-      // Establish a baseline first; existing orders must not appear as new alerts on login.
+      // Load outstanding new orders on login without replaying their arrival sound.
       try {
         const [existingOrders, openedResult] = await Promise.all([
           listOrders(restaurantId),
@@ -235,14 +235,12 @@ export function HostDashboard({ onLogout }: HostDashboardProps) {
     setView('order-detail');
   }
 
-  async function openOrderAlert(order: Order) {
+  function openOrderAlert(order: Order) {
     setOrderAlerts((current) => current.filter((item) => item.id !== order.id));
     if (portal) {
-      try {
-        await markOrdersOpened(portal.id, [order.id]);
-      } catch {
+      void markOrdersOpened(portal.id, [order.id]).catch(() => {
         // Keep navigation responsive; the order can be marked opened from Orders as well.
-      }
+      });
     }
     openOrder(order);
   }
