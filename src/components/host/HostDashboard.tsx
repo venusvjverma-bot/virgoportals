@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { HostShell } from '@/components/host/HostShell';
 import { RestaurantView } from '@/components/host/RestaurantView';
@@ -11,6 +11,7 @@ import { DepartmentsView } from '@/components/host/DepartmentsView';
 import { EventsView } from '@/components/host/EventsView';
 import { ResourceDetail } from '@/components/host/ResourceDetail';
 import { OrdersView } from '@/components/host/OrdersView';
+import { OrderAlertBanner } from '@/components/host/OrderAlertBanner';
 import { OrderDetailView } from '@/components/host/OrderDetailView';
 import { ReportsView } from '@/components/host/ReportsView';
 import { PrinterSetupView } from '@/components/host/PrinterSetupView';
@@ -20,7 +21,7 @@ import { Button } from '@/components/ui/Button';
 import { Notice } from '@/components/ui/Notice';
 import { getOwnPortal, updatePortal } from '@/lib/portal';
 import { supabase } from '@/lib/supabase';
-import { listOrders, markOrdersOpened } from '@/lib/orders';
+import { listOrders, markOrdersOpened, orderScopeTitle } from '@/lib/orders';
 import { listDepartments } from '@/lib/departments';
 import { listEvents } from '@/lib/events';
 import { playAlertPing, useOrderAlertAudio } from '@/lib/orderAlertSound';
@@ -42,6 +43,10 @@ export function HostDashboard({ onLogout }: HostDashboardProps) {
   const [departments, setDepartments] = useState<Department[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
   const [orderAlerts, setOrderAlerts] = useState<Order[]>([]);
+  const [bannerAlerts, setBannerAlerts] = useState<Order[]>([]);
+  const dismissOrderBanner = useCallback((orderId: string) => {
+    setBannerAlerts((current) => current.filter((item) => item.id !== orderId));
+  }, []);
   const seenOrderIdsRef = useRef<Set<string> | null>(null);
   const alertAudioRef = useOrderAlertAudio();
 
@@ -110,8 +115,17 @@ export function HostDashboard({ onLogout }: HostDashboardProps) {
           const arrivedOrders = latestOrders.filter(
             (order) => order.status === 'new' && !seen.has(order.id)
           );
-          if (arrivedOrders.length > 0 && alertAudioRef.current) {
-            playAlertPing(alertAudioRef.current);
+          if (arrivedOrders.length > 0) {
+            setBannerAlerts((current) => {
+              const existingIds = new Set(current.map((order) => order.id));
+              return [
+                ...current,
+                ...arrivedOrders.filter((order) => !existingIds.has(order.id)),
+              ];
+            });
+            if (alertAudioRef.current) {
+              playAlertPing(alertAudioRef.current);
+            }
           }
         }
         seenOrderIdsRef.current = new Set(latestOrders.map((order) => order.id));
@@ -237,6 +251,7 @@ export function HostDashboard({ onLogout }: HostDashboardProps) {
 
   function openOrderAlert(order: Order) {
     setOrderAlerts((current) => current.filter((item) => item.id !== order.id));
+    setBannerAlerts((current) => current.filter((item) => item.id !== order.id));
     if (portal) {
       void markOrdersOpened(portal.id, [order.id]).catch(() => {
         // Keep navigation responsive; the order can be marked opened from Orders as well.
@@ -385,7 +400,24 @@ export function HostDashboard({ onLogout }: HostDashboardProps) {
         />
       ) : null}
     </HostShell>
-
-    </>
+      {bannerAlerts.length > 0 ? (
+        <div
+          className="pointer-events-none fixed left-4 right-4 top-4 z-[100] mx-auto flex max-w-lg flex-col gap-2 sm:left-auto sm:right-6 sm:w-[min(26rem,calc(100vw-3rem))]"
+          role="status"
+          aria-live="polite"
+        >
+          {bannerAlerts.map((order) => (
+            <div key={order.id} className="pointer-events-auto">
+              <OrderAlertBanner
+                order={order}
+                scopeTitle={orderScopeTitle(order, departments, events)}
+                onOpen={openOrderAlert}
+                onDismiss={dismissOrderBanner}
+              />
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </> 
   );
 }
