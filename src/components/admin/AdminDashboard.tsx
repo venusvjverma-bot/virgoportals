@@ -13,10 +13,12 @@ import { Button } from '@/components/ui/Button';
 import { Notice } from '@/components/ui/Notice';
 import {
   adminCreateHost,
+  adminGetAssistantPrompt,
   adminGetBotText,
   adminListHosts,
   adminListUsage,
   adminReadModels,
+  adminSaveAssistantPrompt,
   adminSaveBotText,
   adminSaveModel,
   adminSetHostStatus,
@@ -49,6 +51,7 @@ export function AdminDashboard({ onLogout }: AdminDashboardProps) {
   const [usage, setUsage] = useState<UsageRow[]>([]);
   const [models, setModels] = useState<AdminModels | null>(null);
   const [botText, setBotText] = useState('');
+  const [assistantPrompt, setAssistantPrompt] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -56,16 +59,18 @@ export function AdminDashboard({ onLogout }: AdminDashboardProps) {
   // the signed-in account against the server-side admin allowlist itself. The
   // dashboard never talks to the sensitive tables directly.
   const load = useCallback(async () => {
-    const [loadedHosts, loadedUsage, loadedBot, loadedModels] = await Promise.all([
+    const [loadedHosts, loadedUsage, loadedBot, loadedModels, loadedAssistantPrompt] = await Promise.all([
       adminListHosts(),
       adminListUsage(),
       adminGetBotText(),
       adminReadModels(),
+      adminGetAssistantPrompt(),
     ]);
     setHosts(loadedHosts);
     setUsage(loadedUsage);
     setBotText(loadedBot);
     setModels(loadedModels);
+    setAssistantPrompt(loadedAssistantPrompt);
   }, []);
 
   useEffect(() => {
@@ -102,6 +107,11 @@ export function AdminDashboard({ onLogout }: AdminDashboardProps) {
   async function handleSaveBotText(text: string) {
     await adminSaveBotText(text);
     setBotText(text);
+  }
+
+  async function handleSaveAssistantPrompt(text: string) {
+    await adminSaveAssistantPrompt(text);
+    setAssistantPrompt(text);
   }
 
   async function handleSaveModel(kind: ModelKind, config: ModelConfig) {
@@ -202,17 +212,29 @@ export function AdminDashboard({ onLogout }: AdminDashboardProps) {
               />
             ) : null}
             {view === 'extract' ? (
-              <ModelConfigView
-                kind="extract"
-                config={models.extractModel}
-                sharedConnection={{
-                  provider: models.chatModel.provider,
-                  endpoint: models.chatModel.endpoint,
-                  hasApiKey: models.chatModel.hasApiKey,
-                }}
-                onSave={(config) => handleSaveModel('extract', config)}
-                onTest={() => handleTestModel('extract')}
-              />
+              <>
+                <ModelConfigView
+                  kind="extract"
+                  config={models.extractModel}
+                  sharedConnection={{
+                    provider: models.chatModel.provider,
+                    endpoint: models.chatModel.endpoint,
+                    hasApiKey: models.chatModel.hasApiKey,
+                  }}
+                  onSave={(config) => handleSaveModel('extract', config)}
+                  onTest={() => handleTestModel('extract')}
+                />
+                <div className="mt-8">
+                  <BotTextView
+                    value={assistantPrompt}
+                    onSave={handleSaveAssistantPrompt}
+                    title="Menu AI Assistant — System Prompt"
+                    description="The dedicated instructions the Menu AI Assistant follows when helping hosts edit a department or event menu. Independent of the extraction prompt above."
+                    tip="Used by the Menu AI Assistant, never by Menu Extraction."
+                    saveErrorMessage="Could not save the Menu Assistant prompt."
+                  />
+                </div>
+              </>
             ) : null}
             {view === 'bot' ? <BotTextView value={botText} onSave={handleSaveBotText} /> : null}
             {view === 'usage' ? <UsageView /> : null}

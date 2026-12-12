@@ -62,6 +62,15 @@ export async function adminSaveBotText(text: string): Promise<void> {
   await callFunction('admin-api', { action: 'saveBotText', text });
 }
 
+export async function adminGetAssistantPrompt(): Promise<string> {
+  const result = await callFunction<{ text: string }>('admin-api', { action: 'getAssistantPrompt' });
+  return result.text ?? '';
+}
+
+export async function adminSaveAssistantPrompt(text: string): Promise<void> {
+  await callFunction('admin-api', { action: 'saveAssistantPrompt', text });
+}
+
 export type PromptResourceType = 'department' | 'event';
 
 export interface ResourcePromptResource {

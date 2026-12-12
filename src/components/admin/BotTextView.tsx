@@ -9,9 +9,20 @@ import { Notice } from '@/components/ui/Notice';
 interface BotTextViewProps {
   value: string;
   onSave: (text: string) => Promise<void> | void;
+  title?: string;
+  description?: string;
+  tip?: string;
+  saveErrorMessage?: string;
 }
 
-export function BotTextView({ value, onSave }: BotTextViewProps) {
+export function BotTextView({
+  value,
+  onSave,
+  title = 'Default bot text',
+  description = 'The starting prompt every new restaurant portal opens with.',
+  tip = 'New hosts start with this text.',
+  saveErrorMessage = 'Could not save the default bot text.',
+}: BotTextViewProps) {
   const [draft, setDraft] = useState(value);
   const [editing, setEditing] = useState(false);
   const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -35,7 +46,7 @@ export function BotTextView({ value, onSave }: BotTextViewProps) {
       setEditing(false);
     } catch (err) {
       setState('idle');
-      setError(err instanceof Error ? err.message : 'Could not save the default bot text.');
+      setError(err instanceof Error ? err.message : saveErrorMessage);
     }
   }
 
@@ -75,10 +86,10 @@ export function BotTextView({ value, onSave }: BotTextViewProps) {
     <div className="max-w-3xl space-y-5">
       <Card className="animate-fade-in">
         <h2 className="font-display text-xl font-semibold tracking-tight text-ink">
-          Default bot text
+          {title}
         </h2>
         <p className="mt-1 text-sm text-ink-muted">
-          The starting prompt every new restaurant portal opens with.
+          {description}
         </p>
 
         {editing ? (
@@ -162,7 +173,7 @@ export function BotTextView({ value, onSave }: BotTextViewProps) {
 
         <p className="mt-6 flex items-start gap-2 rounded-xl bg-olive-50 px-4 py-3 text-sm text-olive-800 ring-1 ring-inset ring-olive-100">
           <Info className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>New hosts start with this text.</span>
+          <span>{tip}</span>
         </p>
       </Card>
     </div>

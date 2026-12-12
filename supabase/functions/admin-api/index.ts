@@ -9,6 +9,7 @@ const corsHeaders = {
 const CHAT_KEY = 'chatModel';
 const IMAGE_KEY = 'imageModel';
 const EXTRACT_KEY = 'extractModel';
+const ASSISTANT_PROMPT_KEY = 'menuAssistantPrompt';
 
 const DEFAULT_TEMPERATURE = 0.8;
 const DEFAULT_MAX_OUTPUT_TOKENS = 1500;
@@ -706,6 +707,28 @@ Deno.serve(async (req: Request) => {
       const { error } = await supabase
         .from('app_config')
         .upsert({ key: 'botText', value: { text }, updated_at: new Date().toISOString() });
+      if (error) throw error;
+      return json({ text });
+    }
+
+    // Menu Assistant system prompt — a separate app_config key so the Menu AI
+    // Extraction prompt and this one never affect each other.
+    if (action === 'getAssistantPrompt') {
+      const { data, error } = await supabase
+        .from('app_config')
+        .select('value')
+        .eq('key', ASSISTANT_PROMPT_KEY)
+        .maybeSingle();
+      if (error) throw error;
+      const value = data?.value as { text?: string } | undefined;
+      return json({ text: value?.text ?? '' });
+    }
+
+    if (action === 'saveAssistantPrompt') {
+      const text = typeof body?.text === 'string' ? body.text : '';
+      const { error } = await supabase
+        .from('app_config')
+        .upsert({ key: ASSISTANT_PROMPT_KEY, value: { text }, updated_at: new Date().toISOString() });
       if (error) throw error;
       return json({ text });
     }
