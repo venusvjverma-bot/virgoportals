@@ -37,15 +37,18 @@
   - History: ≤25 backend-confirmed task summaries + 24 recent messages per resource; tables `host_chat_messages` + `host_chat_tasks`. Activity events streamed, never persisted.
   - Credits: gate before turn, tokens ÷ 900,000. Rate limits: 30/min per host, 120/5min per restaurant; 2,000-char message cap. Tolerant JSON parser + one corrective retry. Known gap: no dedup guard for duplicate actions in one envelope.
   - Frontend client: `src/lib/menuAssistant.ts`; chat UI in `src/components/host/assistant/MenuAssistantOverlay.tsx` + `AssistantMarkdown.tsx` (nested lists, inline code, multilingual/auto text direction). Integrated in `ResourceDetail.tsx` Menu tab only; `MenuView` untouched inside positioning wrapper.
+- **Memory retrieval fix in `loadMemory()` (COMPLETE, deployed):**
+  - Task memory now includes full `markdown_summary` content (host request, clarifications, backend-confirmed operations + results) instead of just title/outcome; bare-outcome fallback only for legacy empty summaries. Scoping, ordering, 25-task limit unchanged.
+  - 24-message history limit applies to `host`/`assistant` roles only (role filter at query level via `.in('role', [...])`); system action-outcome records no longer consume the window — persisted unchanged and excluded only from LLM conversation history (their content reaches the model via task summaries). Chronological ordering and resource scoping preserved.
+  - Scope of change: only `loadMemory()` mapping/query in `menu-assistant/index.ts`; focused verification script at `scripts/menu-assistant-test/memory-check.ts` (11 checks passing, plus typecheck/build). No schema, prompt, or persistence changes.
 - **Category access fix (COMPLETE, deployed):**
-  - Canonical category source: `src/lib/menuSections.ts` (`SECTIONS`, 20 categories — 8 food, 9 drink, 3 add-on, values + labels); Dish Card imports it directly (UI unchanged).
-  - Edge function can't import from `src/` (deploy bundler stages only the function folder), so `supabase/functions/menu-assistant/menuSections.ts` is a byte-identical mirror, kept in sync manually via `scripts/sync-menu-sections.sh` (run whenever the catalog changes — no build hook wired, to avoid unrelated changes).
-  - `validSectionCategory()` now validates `create_dish`/`update_dish` category selection against the shared definitions; no new category-management action.
-  - `buildCategoryInventory()` exposes the complete per-resource inventory in the system prompt (section, internal value, display label, dish count incl. zero) — never derived from dish rows. Known remediation idea (superseded for backend; frontend Dish Card still uses canonical file directly).
+  - Canonical category source: `src/lib/menuSections.ts` (`SECTIONS`, 20 categories — 8 food, 9 drink, 3 add-on); Dish Card imports it directly.
+  - Edge function can't import from `src/`, so `supabase/functions/menu-assistant/menuSections.ts` is a byte-identical mirror, kept in sync manually via `scripts/sync-menu-sections.sh` (no build hook wired).
+  - `validSectionCategory()` validates `create_dish`/`update_dish` categories; `buildCategoryInventory()` exposes full per-resource inventory in the system prompt (never derived from dish rows).
 - Pre-existing type errors fixed minimally (opening-hours tolerance, duplicate checkout export, phone validation refusal).
 - Verification style: focused, code-level/bundled checks (esbuild bundle + Node run); no Deno in sandbox; avoid live LLM calls unless requested.
 
 ## Open questions & assumptions
 
 - Mirror sync for `menuSections.ts` is manual — risk of drift if the catalog changes without running the sync script.
-- Live Assistant conversation behavior post-category-fix not exercised (per no-live-LLM constraint); backend verified via bundled checks only.
+- Live Assistant conversation behavior post-fixes not exercised (per no-live-LLM constraint); backend verified via bundled checks only — actual recall quality of full task summaries in real chats unobserved.
