@@ -28,7 +28,7 @@ export function LoginBulletin() {
 
   return (
     <div
-      className="mx-auto flex min-h-11 w-full max-w-5xl items-center gap-2.5 rounded-xl bg-olive-700/[0.30] px-3 py-2 shadow-sm backdrop-blur-sm sm:gap-4 sm:px-5"
+      className="mx-auto flex min-h-11 w-full items-center gap-2.5 rounded-xl bg-olive-700/[0.30] px-3 py-2 shadow-sm backdrop-blur-sm sm:gap-4 sm:px-5"
       aria-label="Virgo Portals product highlights"
     >
       <Megaphone className="h-5 w-5 shrink-0 text-olive-800" aria-hidden="true" />
