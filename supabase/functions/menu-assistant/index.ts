@@ -661,19 +661,27 @@ async function loadMemory(
     .limit(25);
   if (tasksError) throw tasksError;
 
+  // Only real conversation messages count toward the history limit;
+  // system action-outcome rows are persisted but never sent to the LLM.
   const { data: messages, error: messagesError } = await supabase
     .from('host_chat_messages')
     .select('role, content')
     .eq('restaurant_id', restaurantId)
     .eq('resource_type', resourceType)
     .eq('resource_id', resourceId)
+    .in('role', ['host', 'assistant'])
     .order('created_at', { ascending: false })
     .order('id', { ascending: false })
     .limit(RECENT_MESSAGE_LIMIT);
   if (messagesError) throw messagesError;
 
   const summaries = ((tasks ?? []) as Array<Record<string, unknown>>)
-    .map((t) => `Task ${t.task_number} — ${t.title}: ${String(t.outcome ?? '')}`)
+    .map((t) => {
+      const markdown = String(t.markdown_summary ?? '').trim();
+      return markdown
+        ? `Task ${t.task_number} — ${t.title}:\n${markdown}`
+        : `Task ${t.task_number} — ${t.title}: ${String(t.outcome ?? '')}`;
+    })
     .reverse();
   const recent = ((messages ?? []) as Array<Record<string, unknown>>)
     .reverse()
