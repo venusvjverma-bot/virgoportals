@@ -30,6 +30,7 @@ import { QrView } from '@/components/host/QrView';
 import { ChatThemeView } from '@/components/host/ChatThemeView';
 import { TypeOfServiceSection } from '@/components/host/TypeOfServiceSection';
 import { PrinterView } from '@/components/host/PrinterView';
+import { MenuAssistantOverlay } from '@/components/host/assistant/MenuAssistantOverlay';
 import { listDishesByDepartment, listDishesByEvent, uploadMenuFile, createDish, deleteDish, updateDish, replaceServingOptions, replaceRemovableIngredients, replaceVariants } from '@/lib/portal';
 import { updateDepartment, deleteDepartment, archiveDepartment } from '@/lib/departments';
 import { updateEvent, deleteEvent, archiveEvent } from '@/lib/events';
@@ -59,6 +60,8 @@ export function ResourceDetail({
   const [tab, setTab] = useState<ResourceView>('details');
   const [dishes, setDishes] = useState<Dish[]>([]);
   const [loadingDishes, setLoadingDishes] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantMenuBusy, setAssistantMenuBusy] = useState(false);
 
   const isDept = resourceType === 'department';
   const resourceId = resource.id;
@@ -238,20 +241,58 @@ export function ResourceDetail({
       ) : null}
 
       {tab === 'menu' ? (
-        <MenuView
-          restaurantId={restaurant.id}
-          dishes={dishes}
-          loading={loadingDishes}
-          currency={restaurant.currency}
-          onReload={reloadDishes}
-          onCreateDish={handleCreateDish}
-          onSaveDish={handleSaveDish}
-          onDeleteDish={handleDeleteDish}
-          onGenerateImage={handleGenerateImage}
-          uploadMenuFile={(file) => uploadMenuFile(file, restaurant.id)}
-          departmentId={isDept ? resourceId : undefined}
-          eventId={isDept ? undefined : resourceId}
-        />
+        <div className="relative">
+          {/* The menu below is the original, untouched MenuView. The Assistant
+              is a floating layer on top; nothing about the menu's layout,
+              dimensions or scrolling is changed to make room for it. */}
+          <MenuView
+            restaurantId={restaurant.id}
+            dishes={dishes}
+            loading={loadingDishes}
+            currency={restaurant.currency}
+            onReload={reloadDishes}
+            onCreateDish={handleCreateDish}
+            onSaveDish={handleSaveDish}
+            onDeleteDish={handleDeleteDish}
+            onGenerateImage={handleGenerateImage}
+            uploadMenuFile={(file) => uploadMenuFile(file, restaurant.id)}
+            departmentId={isDept ? resourceId : undefined}
+            eventId={isDept ? undefined : resourceId}
+          />
+
+          {!assistantOpen ? (
+            <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-end px-4 pb-4 sm:pb-6 sm:pr-6">
+              <button
+                type="button"
+                onClick={() => setAssistantOpen(true)}
+                className="pointer-events-auto flex items-center gap-2 rounded-full bg-olive-700 py-3 pl-4 pr-5 text-sm font-medium text-white shadow-lift transition-all duration-200 hover:bg-olive-800 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-olive-400 focus-visible:ring-offset-2"
+              >
+                <Sparkles className="h-5 w-5" />
+                Assistant
+              </button>
+            </div>
+          ) : (
+            <MenuAssistantOverlay
+              restaurantId={restaurant.id}
+              resourceType={resourceType}
+              resourceId={resourceId}
+              currency={restaurant.currency}
+              onMenuChanged={async () => {
+                if (assistantMenuBusy) return;
+                setAssistantMenuBusy(true);
+                try { await reloadDishes(); } finally { setAssistantMenuBusy(false); }
+              }}
+              onGenerateImage={async (dishId) => {
+                try {
+                  await handleGenerateImage(dishId);
+                  return null;
+                } catch (err) {
+                  return err instanceof Error ? err.message : 'Image generation failed.';
+                }
+              }}
+            />
+          )}
+        </div>
       ) : null}
 
       {tab === 'bot' ? (
