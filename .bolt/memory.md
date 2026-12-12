@@ -39,11 +39,10 @@
   - Credits: gate before turn, tokens ÷ 900,000, logged only after successful model call. Rate limits: 30/min per host, 120/5min per restaurant; 2,000-char message cap. Tolerant JSON parser + one corrective retry. Known gap: no dedup guard for duplicate actions in one envelope.
   - Frontend client: `src/lib/menuAssistant.ts` (streamed turns, history, delete confirm). Dish-image never auto-called (proposal-only).
 - **Stage 3 implementation:** new `src/components/host/assistant/MenuAssistantOverlay.tsx` + `AssistantMarkdown.tsx` (chat renderer with nested lists, inline code, multilingual/Devanagari/Urdu support, auto text direction). Integrated in `ResourceDetail.tsx` Menu tab only: existing `MenuView` untouched inside a positioning wrapper; launcher + overlay are fixed layers. Overlay per-resource context — switching department/event resets conversation and loads that resource's history. Mobile: bottom-anchored panel capped ~70% height, menu visible/scrollable behind, `overscroll-contain` isolates scrolling, keyboard-aware input. Desktop: fixed bottom-right, no menu resize. Minimize → floating pill (spinner while streaming); expand → larger but never full-screen. Delete confirmations show exact dish with Confirm/Cancel; image proposals state 1-credit cost and require explicit click before calling existing `dish-image` function (same credit/idempotency behaviour).
-
-## Open questions & assumptions
-
-- Stage 3 UI verified by code review + build/typecheck + renderer/typewriter tests only — no live in-browser interaction or live LLM E2E; visual scrolling/keyboard behaviour unconfirmed.
-- Whether dish reordering (sort order) should join a later stage.
-- Optional: log assistant-proposed image generations as message rows.
-- Stage 2 test data (throwaway restaurant, departments, events, dishes, tasks, messages) remains inert in the DB; user may request removal.
-- Unused test-account/credit infrastructure from Stage 2 verification may need cleanup if user confirms.
+- **Category capability audit (read-only, code-verified):**
+  - Selector source of truth: `src/lib/menuSections.ts` (`SECTIONS`, `categoriesForSection()`) → `src/components/host/DishCard.tsx` (`currentCategoryOptions`); 20 categories (8 food, 9 drink, 3 add-on), values + labels.
+  - Edge function `supabase/functions/menu-assistant/index.ts` maintains a **separate hard-coded `SECTIONS` copy** (values only, no labels) — currently in sync but can drift; does not import/query `menuSections.ts`.
+  - Assistant CAN select categories on create/update: `create_dish` (section+category), `update_dish` (`category`/`section` in `DISH_FIELDS`), validated by `validSectionCategory()` against the duplicated list.
+  - Assistant CANNOT dynamically retrieve the selector catalog or identify empty categories: `loadScopedMenu()` reads only `dishes` rows; `menuContextText()` exposes only categories present on existing dish rows — no catalog enumeration, counts, or zero-dish categories in LLM context.
+  - DishCard `handleSectionChange()` auto-switches category to first of new section on section change.
+  - Agreed remediation path (not yet implemented): shared canonical category catalog (values + labels) for both Dish Card and edge function; add category inventory (per-section counts incl. zero) into menu context via helper (e.g. `buildCategoryInventory()`); v…
