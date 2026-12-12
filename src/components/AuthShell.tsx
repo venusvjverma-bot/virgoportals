@@ -9,6 +9,7 @@ interface AuthShellProps {
   animatedBg?: boolean;
   mascotUrl?: string;
   wide?: boolean;
+  topContent?: React.ReactNode;
 }
 
 function particleCountForViewport(): number {
@@ -16,7 +17,7 @@ function particleCountForViewport(): number {
   return window.innerWidth < 768 ? 45 : 80;
 }
 
-export function AuthShell({ subtitle, children, animatedBg = false, mascotUrl, wide = false }: AuthShellProps) {
+export function AuthShell({ subtitle, children, animatedBg = false, mascotUrl, wide = false, topContent }: AuthShellProps) {
   const particleConfig = useMemo<Partial<ParticleNetworkConfig>>(
     () => ({
       particleCount: particleCountForViewport(),
@@ -32,6 +33,11 @@ export function AuthShell({ subtitle, children, animatedBg = false, mascotUrl, w
 
   return (
     <div className="relative flex min-h-screen items-center justify-center px-5 py-12">
+      {topContent ? (
+        <div className="absolute inset-x-0 top-4 z-20 px-3 sm:px-5" >
+          {topContent}
+        </div>
+      ) : null}
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
         {animatedBg && (
           <ParticleNetworkBg

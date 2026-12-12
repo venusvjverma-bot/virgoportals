@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowRight, Eye, EyeOff, Lock, Mail, PlayCircle } from 'lucide-react';
 import { AuthShell } from '@/components/AuthShell';
+import { LoginBulletin } from '@/components/LoginBulletin';
 import { FeatureShowcase } from '@/components/FeatureShowcase';
 import { Button } from '@/components/ui/Button';
 import { Field } from '@/components/ui/Card';
@@ -40,7 +41,7 @@ export function LoginPage({
 
   return (
     <>
-    <AuthShell subtitle="Restaurant menu portals" animatedBg mascotUrl={mascotUrl()} wide>
+    <AuthShell subtitle="Restaurant menu portals" animatedBg mascotUrl={mascotUrl()} wide topContent={<LoginBulletin />}>
       <div className="animate-card-in mx-auto w-full max-w-md">
         <div
           className={`rounded-3xl bg-white p-7 shadow-lift ring-1 ring-cream-200/80 sm:p-8${
