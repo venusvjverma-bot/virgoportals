@@ -1,0 +1,52 @@
+[
+  {
+    "name": "9. Live turn streamed activity events from backend steps",
+    "passed": true,
+    "detail": "Opening the Test Department menu | Loading your menu | Loading conversation memory | Consulting the AI model"
+  },
+  {
+    "name": "9a. Reply present and no failure",
+    "passed": true,
+    "detail": "Cappuccino has no single headline price change applied yet. It has three serving sizes (25 cl = 40, 40 cl = 55, 60 cl = "
+  },
+  {
+    "name": "9b. Action reported success",
+    "passed": false,
+    "detail": "[]"
+  },
+  {
+    "name": "9c. DB actually updated",
+    "passed": {},
+    "detail": ""
+  },
+  {
+    "name": "9d. Cappuccino price is 45 in DB",
+    "passed": false,
+    "detail": "price 40"
+  },
+  {
+    "name": "9e. Credits deducted",
+    "passed": true,
+    "detail": "before 5 after 4.996207"
+  },
+  {
+    "name": "9f. llm_usage row written",
+    "passed": true,
+    "detail": "3259+155 tokens"
+  },
+  {
+    "name": "9g. usage_events message row written",
+    "passed": true,
+    "detail": "[\"message\"]"
+  },
+  {
+    "name": "10. Task #1 created via RPC with backend-confirmed summary",
+    "passed": false,
+    "detail": "outcome="
+  },
+  {
+    "name": "10a. Task summary records the actual operation",
+    "passed": false,
+    "detail": ""
+  }
+]

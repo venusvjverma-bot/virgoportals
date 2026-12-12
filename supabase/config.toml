@@ -33,3 +33,6 @@ verify_jwt = false
 
 [functions.host-account]
 verify_jwt = false
+
+[functions.menu-assistant]
+verify_jwt = false
