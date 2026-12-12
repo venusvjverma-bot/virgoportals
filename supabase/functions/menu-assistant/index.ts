@@ -1,4 +1,8 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
+// Exact mirror of src/lib/menuSections.ts (the Dish Card's canonical catalog).
+// Kept in lockstep by scripts/sync-menu-sections.sh — the deploy bundler only
+// stages the function's own folder, so a relative import cannot be used.
+import { SECTIONS as CATEGORY_SECTIONS } from './menuSections.ts';
 
 /**
  * AI Menu Assistant — backend intelligence and execution layer.
@@ -44,17 +48,9 @@ const IP_WINDOW_SECONDS = 60;
 const RESTAURANT_MAX_PER_WINDOW = 120;
 const RESTAURANT_WINDOW_SECONDS = 300;
 
-const SECTIONS: Record<string, string[]> = {
-  food: [
-    'starters_appetizers', 'main_courses', 'soups', 'salads', 'sides',
-    'desserts', 'kids_menu', 'specials',
-  ],
-  drinks: [
-    'coffee_tea', 'soft_drinks_water', 'juices', 'mocktails', 'cocktails',
-    'beer_cider', 'wine', 'spirits_shots', 'non_alcoholic_beer',
-  ],
-  add_on: ['food_add_ons', 'drink_add_ons', 'add_ons'],
-};
+const SECTION_CATEGORY_MAP: Record<string, string[]> = Object.fromEntries(
+  CATEGORY_SECTIONS.map((s) => [s.value, s.categories.map((c) => c.value)]),
+);
 
 const DISH_FIELDS = [
   'name', 'description', 'ingredients', 'allergy', 'price',
@@ -186,9 +182,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function validSectionCategory(section: unknown, category: unknown): { section: string; category: string } | null {
   const s = asText(section);
   const c = asText(category);
-  if (!(s in SECTIONS)) return null;
-  if (!SECTIONS[s].includes(c)) return null;
+  if (!(s in SECTION_CATEGORY_MAP)) return null;
+  if (!SECTION_CATEGORY_MAP[s].includes(c)) return null;
   return { section: s, category: c };
+}
+
+/**
+ * Complete section/category inventory from the shared catalog — NOT derived
+ * from dish rows — with per-category dish counts (including zero) so the LLM
+ * can see and select categories that currently have no dishes.
+ */
+function buildCategoryInventory(dishes: ScopedDish[]): string {
+  const counts = new Map<string, number>();
+  for (const d of dishes) {
+    const key = `${d.section}::${d.category}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const lines: string[] = [
+    '--- AVAILABLE SECTIONS AND CATEGORIES (complete list from the Dish Card; use these exact values) ---',
+  ];
+  for (const section of CATEGORY_SECTIONS) {
+    lines.push(`Section "${section.value}" (display name: "${section.label}"):`);
+    for (const cat of section.categories) {
+      const count = counts.get(`${section.value}::${cat.value}`) ?? 0;
+      lines.push(`  - category "${cat.value}" (display name: "${cat.label}") — ${count} existing dish${count === 1 ? '' : 'es'}`);
+    }
+  }
+  return lines.join('\n');
 }
 
 /** Resolve a dish reference by name against the scoped menu. Never trusts IDs. */
@@ -972,6 +992,7 @@ Rules:
           role: 'system',
           content:
             `${assistantPrompt}\n${envelopeInstructions}\n\n` +
+            `${buildCategoryInventory(menu.dishes)}\n\n` +
             `--- CURRENT MENU (${resourceType}: ${resourceName}) ---\n${menuContextText(menu)}\n\n` +
             (memory.summaries.length > 0
               ? `--- PREVIOUS COMPLETED TASKS (working memory) ---\n${memory.summaries.join('\n')}\n\n`

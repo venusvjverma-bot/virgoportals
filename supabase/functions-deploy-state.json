@@ -29,6 +29,10 @@
       "hasChanged": false,
       "hash": "255c1ac5cab2df212afab89c17bfb51bfc8f5f95ef3b6d8e6d7337561a975701"
     },
+    "menu-assistant": {
+      "hasChanged": false,
+      "hash": "261453d41b3647d587b9318600719df0758c2b6219127d263954a902742910d1"
+    },
     "menu-extract": {
       "hasChanged": false,
       "hash": "16a4faaec68f895a06ecfbfa56a90a4f6ad7197bd34dd8506794bc678758f676"
@@ -48,10 +52,6 @@
     "visitor-orders": {
       "hasChanged": false,
       "hash": "28d53959b1bfeb1ae3d41b056fa4c723c7913179c15017641ee9b9b7809a89b4"
-    },
-    "menu-assistant": {
-      "hasChanged": false,
-      "hash": "134193c77c06a645c8ad6b82b57c388679e3c99cc4e2a6c308adf6c7634c484c"
     }
   }
 }
