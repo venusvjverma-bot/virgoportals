@@ -18,7 +18,7 @@ import { basketLineKey, unitPriceWithExtras } from '@/lib/basketLine';
 import { departmentAvailability, nextOpeningLabel } from '@/lib/departmentAvailability';
 import { callFunction } from '@/lib/functions';
 import { getPublicPortal, getPublicResource, getPublicDishImages, listPublicAddOns, listServingOptionsByDish, type PublicPortal } from '@/lib/portal';
-import { themeAssetUrl, mascotUrl } from '@/lib/themeAssets';
+import { themeAssetUrl } from '@/lib/themeAssets';
 import {
   loadChatHistory,
   saveChatHistory,
@@ -1066,11 +1066,15 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
         style={{ background: 'linear-gradient(90deg, #3F5037 0%, #A4AE91 100%)' }}
       >
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-5 py-2.5 sm:py-3">
-          <img
-            src={mascotUrl()}
-            alt=""
-            className="h-11 w-11 shrink-0 rounded-xl object-contain sm:h-12 sm:w-12"
-          />
+          <span
+            className={cn('menu-assistant-orb menu-assistant-orb--visitor shrink-0', sending && 'is-active')}
+            role="img"
+            aria-label={sending ? 'Menu assistant responding' : 'Menu assistant'}
+          >
+            <span className="menu-assistant-orb__core" />
+            <span className="menu-assistant-orb__halo" />
+            <span className="menu-assistant-orb__spark" />
+          </span>
           <div className="min-w-0 flex-1">
             <h1
               className="truncate font-playfair font-bold leading-tight text-white"
