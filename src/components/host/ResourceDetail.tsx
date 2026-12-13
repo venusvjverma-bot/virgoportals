@@ -265,10 +265,10 @@ export function ResourceDetail({
               <button
                 type="button"
                 onClick={() => setAssistantOpen(true)}
-                className="pointer-events-auto flex items-center gap-2 rounded-full bg-olive-700 py-3 pl-4 pr-5 text-sm font-medium text-white shadow-lift transition-all duration-200 hover:bg-olive-800 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-olive-400 focus-visible:ring-offset-2"
+                className="assistant-launcher-shine pointer-events-auto flex max-w-[85vw] items-center gap-2.5 rounded-full bg-olive-700 py-3 pl-4 pr-5 text-white shadow-lift transition-all duration-200 hover:bg-olive-800 hover:shadow-lift active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-olive-400 focus-visible:ring-offset-2"
               >
-                <Sparkles className="h-5 w-5" />
-                Assistant
+                <Sparkles className="h-5 w-5 shrink-0" />
+                <span className="truncate text-sm font-medium">Menu Assistant</span>
               </button>
             </div>
           ) : (
