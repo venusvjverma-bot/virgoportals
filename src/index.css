@@ -267,3 +267,98 @@
     animation: none;
   }
 }
+
+
+/*
+ * Compact AI orb used only in the expanded Menu Assistant header.
+ * The core stays calm at rest; the halo gently breathes while the assistant
+ * is responding or streaming activity. No layout-affecting transforms.
+ */
+.menu-assistant-orb {
+  position: relative;
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  isolation: isolate;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 34% 28%, #f5f5c5 0%, #cbdc78 22%, #8da64c 48%, #53683d 72%, rgba(83, 104, 61, 0.18) 100%);
+  box-shadow:
+    0 0 7px rgba(220, 232, 137, 0.58),
+    0 0 16px rgba(183, 207, 100, 0.28),
+    inset 0 1px 5px rgba(255, 255, 220, 0.7),
+    inset 0 -4px 8px rgba(48, 65, 39, 0.42);
+}
+
+.menu-assistant-orb__core {
+  position: absolute;
+  inset: 7px;
+  border-radius: inherit;
+  background: radial-gradient(circle at 35% 30%, #fffde0 0%, #e8ef9b 28%, #b8cf68 62%, #82984a 100%);
+  box-shadow: 0 0 9px rgba(226, 239, 151, 0.8);
+}
+
+.menu-assistant-orb__halo {
+  position: absolute;
+  inset: -4px;
+  z-index: -1;
+  border: 1px solid rgba(220, 235, 151, 0.55);
+  border-radius: inherit;
+  box-shadow: 0 0 10px rgba(205, 225, 125, 0.38);
+  opacity: 0.72;
+}
+
+.menu-assistant-orb__spark {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  width: 4px;
+  height: 4px;
+  border-radius: 9999px;
+  background: #fffedc;
+  box-shadow: 0 0 5px 2px rgba(255, 255, 220, 0.65);
+}
+
+.menu-assistant-orb.is-active {
+  box-shadow:
+    0 0 10px rgba(230, 241, 150, 0.8),
+    0 0 22px rgba(190, 218, 104, 0.5),
+    inset 0 1px 5px rgba(255, 255, 220, 0.75),
+    inset 0 -4px 8px rgba(48, 65, 39, 0.35);
+}
+
+.menu-assistant-orb.is-active .menu-assistant-orb__halo {
+  animation: menu-assistant-orb-breathe 1.8s ease-in-out infinite;
+}
+
+.menu-assistant-orb.is-active .menu-assistant-orb__core {
+  animation: menu-assistant-orb-core 1.8s ease-in-out infinite;
+}
+
+@keyframes menu-assistant-orb-breathe {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.13);
+  }
+}
+
+@keyframes menu-assistant-orb-core {
+  0%, 100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.22);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-assistant-orb.is-active .menu-assistant-orb__halo,
+  .menu-assistant-orb.is-active .menu-assistant-orb__core {
+    animation: none;
+  }
+}
