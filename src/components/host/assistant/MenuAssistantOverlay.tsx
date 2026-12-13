@@ -341,7 +341,15 @@ export function MenuAssistantOverlay({
       aria-label="Menu Assistant"
     >
       <header className="flex items-center gap-2 bg-olive-700 px-4 py-3 text-white">
-        <Sparkles className="h-4 w-4 shrink-0" />
+        <span
+          className={cn('menu-assistant-orb shrink-0', (busy || Boolean(activity) || entries.some((entry) => Boolean(entry.pending))) && 'is-active')}
+          role="img"
+          aria-label={busy || activity || entries.some((entry) => Boolean(entry.pending)) ? 'Assistant responding' : 'Menu Assistant'}
+        >
+          <span className="menu-assistant-orb__core" />
+          <span className="menu-assistant-orb__halo" />
+          <span className="menu-assistant-orb__spark" />
+        </span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold">Menu Assistant</p>
           <p className="truncate text-xs text-olive-100">
