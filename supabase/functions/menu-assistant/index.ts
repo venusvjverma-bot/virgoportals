@@ -396,6 +396,40 @@ async function replaceVariants(
   }
 }
 
+/** Re-reads variants from the database so in-memory state uses real row IDs. */
+async function refreshVariants(supabase: Db, dish: ScopedDish): Promise<void> {
+  const { data, error } = await supabase
+    .from('dish_variants')
+    .select('id, name, additional_price, sort_order')
+    .eq('dish_id', dish.id)
+    .order('sort_order', { ascending: true });
+  if (error) throw error;
+  dish.variants = ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
+    id: String(r.id),
+    name: String(r.name ?? ''),
+    additionalPrice: String(r.additional_price ?? ''),
+    sortOrder: Number(r.sort_order ?? 0),
+  }));
+}
+
+/** Re-reads serving options from the database so in-memory state uses real row IDs. */
+async function refreshOptions(supabase: Db, dish: ScopedDish): Promise<void> {
+  const { data, error } = await supabase
+    .from('dish_serving_options')
+    .select('id, label, price, quantity, unit, sort_order')
+    .eq('dish_id', dish.id)
+    .order('sort_order', { ascending: true });
+  if (error) throw error;
+  dish.options = ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
+    id: String(r.id),
+    label: String(r.label ?? ''),
+    price: String(r.price ?? ''),
+    quantity: r.quantity === null ? null : Number(r.quantity),
+    unit: (r.unit === 'cl' || r.unit === 'ml' || r.unit === 'oz') ? String(r.unit) : null,
+    sortOrder: Number(r.sort_order ?? 0),
+  }));
+}
+
 interface LoadedMenu {
   dishes: ScopedDish[];
 }
@@ -1214,6 +1248,7 @@ Rules:
           }
           emit({ type: 'activity', label: 'Saving serving sizes' });
           await replaceServingOptions(supabase, newDish, rows);
+          await refreshOptions(supabase, newDish);
         }
         if (Array.isArray(p.variants) && p.variants.length > 0) {
           const vRows: { name: string; additionalPrice: string }[] = [];
@@ -1231,6 +1266,7 @@ Rules:
             break;
           }
           await replaceVariants(supabase, newDish, vRows);
+          await refreshVariants(supabase, newDish);
         }
         if (Array.isArray(p.removableIngredients) && p.removableIngredients.length > 0) {
           const labels = (p.removableIngredients as unknown[]).map((l) => asText(l)).filter(Boolean);
@@ -1354,7 +1390,7 @@ Rules:
           else rows.push(checked.row!);
           emit({ type: 'activity', label: `Saving "${dish.name}" serving sizes` });
           await replaceServingOptions(supabase, dish, rows);
-          dish.options = rows.map((r, i) => ({ id: dish.options[matchIndex >= 0 ? matchIndex : -1]?.id ?? `${dish.id}:${i}`, label: r.label, price: r.price, quantity: r.quantity, unit: r.unit, sortOrder: i }));
+          await refreshOptions(supabase, dish);
           outcomes.push({ op: type, target: dish.name, status: 'success', detail: `${checked.row.label}=${checked.row.price}` });
         } else {
           const target = isRecord(entry) ? entry : {};
@@ -1381,7 +1417,7 @@ Rules:
             .map((o) => ({ label: o.label, price: o.price, quantity: o.quantity, unit: o.unit }));
           emit({ type: 'activity', label: `Saving "${dish.name}" serving sizes` });
           await replaceServingOptions(supabase, dish, rows);
-          dish.options = dish.options.filter((o) => o.id !== matches[0].id);
+          await refreshOptions(supabase, dish);
           outcomes.push({ op: type, target: dish.name, status: 'success', detail: `Removed ${matches[0].label}` });
         }
         continue;
@@ -1405,7 +1441,7 @@ Rules:
           ];
           emit({ type: 'activity', label: `Saving "${dish.name}" variants` });
           await replaceVariants(supabase, dish, rows);
-          dish.variants = rows.map((r, i) => ({ id: dish.variants.find((x) => normalizeName(x.name) === normalizeName(r.name))?.id ?? `${dish.id}:v${i}`, name: r.name, additionalPrice: r.additionalPrice, sortOrder: i }));
+          await refreshVariants(supabase, dish);
           outcomes.push({ op: type, target: dish.name, status: 'success', detail: `${vName}=+${vPrice}` });
         } else {
           const vName = normalizeName(asText((proposed as { variantName?: unknown }).variantName));
@@ -1419,7 +1455,7 @@ Rules:
             .filter((x) => x.id !== matches[0].id)
             .map((x) => ({ name: x.name, additionalPrice: x.additionalPrice }));
           await replaceVariants(supabase, dish, rows);
-          dish.variants = dish.variants.filter((x) => x.id !== matches[0].id);
+          await refreshVariants(supabase, dish);
           outcomes.push({ op: type, target: dish.name, status: 'success', detail: `Removed ${matches[0].name}` });
         }
         continue;
