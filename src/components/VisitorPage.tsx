@@ -180,6 +180,9 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
   const sendingRef = useRef(false);
   const scopeRef = useRef<string>('');
   const resetAfterConfirmRef = useRef(false);
+  const isAssistantPresenting = messages.some(
+    (message) => message.role === 'bot' && animatedMessageIds.has(message.id) && !completedPresentationIds.has(message.id)
+  );
 
   const isIOS = typeof navigator !== 'undefined' && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
   useVisibleHeight(shellRef, Boolean(view), showWelcome && isIOS);
@@ -1067,9 +1070,9 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
       >
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-5 py-2.5 sm:py-3">
           <span
-            className={cn('menu-assistant-orb menu-assistant-orb--visitor shrink-0', sending && 'is-active')}
+            className={cn('menu-assistant-orb menu-assistant-orb--visitor shrink-0', (sending || isAssistantPresenting) && 'is-active')}
             role="img"
-            aria-label={sending ? 'Menu assistant responding' : 'Menu assistant'}
+            aria-label={sending || isAssistantPresenting ? 'Menu assistant responding' : 'Menu assistant'}
           >
             <span className="menu-assistant-orb__core" />
             <span className="menu-assistant-orb__halo" />
