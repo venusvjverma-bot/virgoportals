@@ -289,6 +289,7 @@
     0 0 16px rgba(183, 207, 100, 0.28),
     inset 0 1px 5px rgba(255, 255, 220, 0.7),
     inset 0 -4px 8px rgba(48, 65, 39, 0.42);
+  transition: box-shadow 1.4s ease-out, filter 1.4s ease-out;
 }
 
 .menu-assistant-orb__core {
@@ -297,6 +298,7 @@
   border-radius: inherit;
   background: radial-gradient(circle at 35% 30%, #fffde0 0%, #e8ef9b 28%, #b8cf68 62%, #82984a 100%);
   box-shadow: 0 0 9px rgba(226, 239, 151, 0.8);
+  transition: box-shadow 1.4s ease-out, filter 1.4s ease-out, transform 1.4s ease-out;
 }
 
 .menu-assistant-orb__halo {
@@ -307,6 +309,8 @@
   border-radius: inherit;
   box-shadow: 0 0 10px rgba(205, 225, 125, 0.38);
   opacity: 0.72;
+  transform: scale(1);
+  transition: opacity 1.4s ease-out, transform 1.4s ease-out, box-shadow 1.4s ease-out, border-color 1.4s ease-out;
 }
 
 .menu-assistant-orb__spark {
@@ -327,6 +331,7 @@
     0 0 42px 12px rgba(177, 210, 94, 0.38),
     inset 0 1px 6px rgba(255, 255, 220, 0.9),
     inset 0 -4px 8px rgba(48, 65, 39, 0.28);
+  transition: box-shadow 1.4s ease-out, filter 1.4s ease-out;
 }
 
 .menu-assistant-orb.is-active .menu-assistant-orb__halo {
