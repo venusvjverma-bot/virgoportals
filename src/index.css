@@ -156,6 +156,49 @@
 }
 
 /*
+ * Periodic glossy sweep for the minimized Menu Assistant launcher.
+ * The highlight passes once every 3.5 seconds, then rests.
+ */
+.assistant-launcher-shine {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.assistant-launcher-shine::after {
+  content: '';
+  position: absolute;
+  inset: -35% auto -35% -55%;
+  width: 38%;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.06) 28%,
+    rgba(255, 255, 255, 0.34) 50%,
+    rgba(255, 255, 255, 0.06) 72%,
+    transparent 100%
+  );
+  transform: translateX(-160%) skewX(-18deg);
+  animation: assistant-glossy-sweep 3.5s ease-in-out infinite;
+}
+
+@keyframes assistant-glossy-sweep {
+  0%, 78%, 100% {
+    transform: translateX(-160%) skewX(-18deg);
+  }
+  18% {
+    transform: translateX(430%) skewX(-18deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assistant-launcher-shine::after {
+    animation: none;
+  }
+}
+
+/*
  * Typing dots for chat loading messages: each dot fades in sequentially over a
  * smooth repeating 0.9s cycle. Opacity only, so text stays stationary.
  * Disabled under prefers-reduced-motion.
