@@ -292,6 +292,28 @@
   transition: box-shadow 1.4s ease-out, filter 1.4s ease-out;
 }
 
+/* Larger header-sized version of the same orb for Visitor Chat. */
+.menu-assistant-orb--visitor {
+  width: 44px;
+  height: 44px;
+}
+
+.menu-assistant-orb--visitor .menu-assistant-orb__core {
+  inset: 10px;
+}
+
+.menu-assistant-orb--visitor .menu-assistant-orb__spark {
+  top: 8px;
+  right: 9px;
+}
+
+@media (min-width: 640px) {
+  .menu-assistant-orb--visitor {
+    width: 48px;
+    height: 48px;
+  }
+}
+
 .menu-assistant-orb__core {
   position: absolute;
   inset: 7px;
