@@ -102,7 +102,10 @@ function useVisibleHeight(ref: RefObject<HTMLDivElement>, active: boolean, suppr
     let lastOffset = -1;
 
     const apply = () => {
-      const height = Math.round(Math.min(viewport.height, document.documentElement.clientHeight));
+      // Use the visual viewport as the source of truth: on Android Chrome the
+      // layout viewport can retain its pre-keyboard height while the keyboard
+      // reduces the visible area, so Math.min() can incorrectly shrink the shell.
+      const height = Math.round(viewport.height);
       // When the keyboard opens or the visual viewport pans (zoom), its top edge
       // moves down relative to the layout viewport. Shift the shell down by the
       // same amount so its top edge — and the header — stay on screen.
