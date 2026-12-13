@@ -294,23 +294,32 @@
 
 /* Larger header-sized version of the same orb for Visitor Chat. */
 .menu-assistant-orb--visitor {
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
 }
 
 .menu-assistant-orb--visitor .menu-assistant-orb__core {
-  inset: 10px;
+  inset: 9px;
 }
 
 .menu-assistant-orb--visitor .menu-assistant-orb__spark {
   top: 8px;
-  right: 9px;
+  right: 8px;
 }
 
 @media (min-width: 640px) {
   .menu-assistant-orb--visitor {
-    width: 48px;
-    height: 48px;
+    width: 46px;
+    height: 46px;
+  }
+
+  .menu-assistant-orb--visitor .menu-assistant-orb__core {
+    inset: 10px;
+  }
+
+  .menu-assistant-orb--visitor .menu-assistant-orb__spark {
+    top: 8px;
+    right: 9px;
   }
 }
 
