@@ -516,6 +516,7 @@ function menuContextText(menu: LoadedMenu): string {
         d.serving ? `serving: ${d.serving}` : '',
         d.abv ? `abv: ${d.abv}` : '',
         `available: ${d.available ? 'yes' : 'no (sold out)'}`,
+        `image: ${d.hasImage ? 'yes' : 'no'}`,
         d.description ? `description: ${d.description.slice(0, 120)}` : '',
         d.options.length > 0
           ? `serving sizes: ${d.options.map((o) => `${o.label}=${o.price}`).join(', ')}`
