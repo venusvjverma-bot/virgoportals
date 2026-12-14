@@ -695,7 +695,8 @@ async function loadMemory(
   supabase: Db,
   restaurantId: string,
   resourceType: string,
-  resourceId: string
+  resourceId: string,
+  excludedMessageId: string
 ): Promise<{ summaries: string[]; recent: { role: string; content: string }[] }> {
   const { data: tasks, error: tasksError } = await supabase
     .from('host_chat_tasks')
@@ -710,13 +711,15 @@ async function loadMemory(
 
   // Only real conversation messages count toward the history limit;
   // system action-outcome rows are persisted but never sent to the LLM.
-  const { data: messages, error: messagesError } = await supabase
+  let messagesQuery = supabase
     .from('host_chat_messages')
     .select('role, content')
     .eq('restaurant_id', restaurantId)
     .eq('resource_type', resourceType)
     .eq('resource_id', resourceId)
-    .in('role', ['host', 'assistant'])
+    .in('role', ['host', 'assistant']);
+  if (excludedMessageId) messagesQuery = messagesQuery.neq('id', excludedMessageId);
+  const { data: messages, error: messagesError } = await messagesQuery
     .order('created_at', { ascending: false })
     .order('id', { ascending: false })
     .limit(RECENT_MESSAGE_LIMIT);
@@ -736,15 +739,60 @@ async function loadMemory(
   return { summaries, recent };
 }
 
-/**
- * Finds the single dish whose name the host's message refers to. Vision
- * attaches an image only when exactly one dish name occurs in the message and
- * that dish has one — otherwise the message stays text-only.
- */
-function findVisionDish(dishes: ScopedDish[], message: string): ScopedDish | null {
-  const text = normalizeName(message);
-  const matches = dishes.filter((d) => d.hasImage && d.imageUrl && text.includes(normalizeName(d.name)));
-  return matches.length === 1 ? matches[0] : null;
+type VisionResolution =
+  | { kind: 'none' }
+  | { kind: 'image'; dish: ScopedDish }
+  | { kind: 'missing-image'; dish: ScopedDish }
+  | { kind: 'ambiguous'; dishes: ScopedDish[] };
+
+function findNamedDishes(dishes: ScopedDish[], text: string): ScopedDish[] {
+  const normalizedText = normalizeName(text);
+  return dishes.filter((dish) => {
+    const normalizedName = normalizeName(dish.name);
+    return normalizedName.length > 0 && normalizedText.includes(normalizedName);
+  });
+}
+
+function findVisionDish(
+  dishes: ScopedDish[],
+  message: string,
+  memory: { summaries: string[]; recent: { role: string; content: string }[] },
+): VisionResolution {
+  const currentMatches = findNamedDishes(dishes, message);
+  if (currentMatches.length > 1) return { kind: 'ambiguous', dishes: currentMatches };
+
+  let dish = currentMatches[0];
+  if (!dish) {
+    const contextTexts = [
+      ...memory.summaries,
+      ...memory.recent.map((entry) => entry.content),
+    ];
+    for (let index = contextTexts.length - 1; index >= 0; index -= 1) {
+      const contextMatches = findNamedDishes(dishes, contextTexts[index]);
+      if (contextMatches.length > 1) return { kind: 'ambiguous', dishes: contextMatches };
+      if (contextMatches.length === 1) {
+        dish = contextMatches[0];
+        break;
+      }
+    }
+  }
+
+  if (!dish) return { kind: 'none' };
+  if (!dish.hasImage || !dish.imageUrl.trim()) return { kind: 'missing-image', dish };
+  return { kind: 'image', dish };
+}
+
+function visionContextText(resolution: VisionResolution): string {
+  if (resolution.kind === 'image') {
+    return `--- IMAGE CONTEXT ---\nExactly one dish was resolved: "${resolution.dish.name}". Its existing image is attached to this request. You may describe only what the model can actually inspect in that attached image.`;
+  }
+  if (resolution.kind === 'missing-image') {
+    return `--- IMAGE CONTEXT ---\nThe host's dish reference was resolved to "${resolution.dish.name}", but its image_url is empty. Tell the host that no image is currently available and do not claim to have visually inspected it.`;
+  }
+  if (resolution.kind === 'ambiguous') {
+    return `--- IMAGE CONTEXT ---\nThe host's dish reference is ambiguous between: ${resolution.dishes.map((dish) => dish.name).join(', ')}. Ask which dish they mean. Do not attach or describe any image.`;
+  }
+  return '--- IMAGE CONTEXT ---\nNo single dish was resolved for this request. Do not attach or describe a dish image.';
 }
 
 function streamResponse(run: (emit: (event: unknown) => void) => Promise<void>): Response {
@@ -977,7 +1025,7 @@ Deno.serve(async (req: Request) => {
       task = { id: row.task_id, task_number: Number(row.task_number), title: message.slice(0, 80) };
     }
 
-    const { error: hostMsgError } = await supabase.from('host_chat_messages').insert({
+    const { data: hostMessage, error: hostMsgError } = await supabase.from('host_chat_messages').insert({
       restaurant_id: restaurantId,
       resource_type: resourceType,
       resource_id: resourceId,
@@ -985,14 +1033,16 @@ Deno.serve(async (req: Request) => {
       task_id: task.id,
       role: 'host',
       content: message,
-    });
+    }).select('id').maybeSingle();
     if (hostMsgError) throw hostMsgError;
+    if (!hostMessage) throw new Error('Could not save the host message.');
+    const currentMessageId = String((hostMessage as Record<string, unknown>).id ?? '');
 
     emit({ type: 'activity', label: 'Loading your menu' });
     const menu = await loadScopedMenu(supabase, restaurantId, resourceType, resourceId);
 
     emit({ type: 'activity', label: 'Loading conversation memory' });
-    const memory = await loadMemory(supabase, restaurantId, resourceType, resourceId);
+    const memory = await loadMemory(supabase, restaurantId, resourceType, resourceId, currentMessageId);
     const audit = runMenuAudit(menu.dishes);
 
     // ── System prompt: Admin-configured value, or the built-in default. ──
@@ -1051,11 +1101,11 @@ Rules:
       .filter((m) => m.role === 'host' || m.role === 'assistant')
       .map((m) => ({ role: m.role === 'host' ? 'user' : 'assistant', content: m.content }));
 
-    // ── Vision: when the host's message names exactly one dish that has an
-    // image, attach it as a multimodal part so the model can see the dish
-    // card's image. If the provider rejects the image part, the request is
-    // retried once as plain text (text-only fallback). ──
-    const visionDish = findVisionDish(menu.dishes, message);
+    // ── Vision: resolve the current message first, then the existing scoped
+    // conversation context. Only one confirmed dish with an image is attached.
+    // ──
+    const visionResolution = findVisionDish(menu.dishes, message, memory);
+    const visionDish = visionResolution.kind === 'image' ? visionResolution.dish : null;
     const userContent: unknown = visionDish
       ? [
           { type: 'text', text: message },
@@ -1075,6 +1125,7 @@ Rules:
             `${buildCategoryInventory(menu.dishes)}\n\n` +
             `--- CURRENT MENU (${resourceType}: ${resourceName}) ---\n${menuContextText(menu)}\n\n` +
             `${auditContextText(audit)}\n\n` +
+            `${visionContextText(visionResolution)}\n\n` +
             (memory.summaries.length > 0
               ? `--- PREVIOUS COMPLETED TASKS (working memory) ---\n${memory.summaries.join('\n')}\n\n`
               : '') +
@@ -1095,6 +1146,7 @@ Rules:
       }
     }
 
+    let finalRequestBody: Record<string, unknown> = requestBody;
     let aiResponse = await fetch(String(configRow.endpoint), {
       method: 'POST',
       headers: providerHeaders(provider, String(configRow.api_key)),
@@ -1102,15 +1154,24 @@ Rules:
     });
     // Text-only fallback: a model or provider without vision support rejects
     // the multimodal message part with an HTTP error. Retry once with the
-    // plain-text message so the turn still gets an answer.
+    // plain-text message and explicitly prevent visual claims.
     if (!aiResponse.ok && visionDish) {
       emit({ type: 'activity', label: 'Retrying without the image' });
+      const originalMessages = requestBody.messages as unknown[];
       const textOnlyBody: Record<string, unknown> = {
         ...requestBody,
-        messages: (requestBody.messages as unknown[]).map((m, i) =>
-          i === (requestBody.messages as unknown[]).length - 1 ? { role: 'user', content: message } : m
-        ),
+        messages: originalMessages.map((entry, index) => {
+          if (!isRecord(entry)) return entry;
+          if (index === 0) {
+            return {
+              ...entry,
+              content: `${String(entry.content ?? '')}\n\n--- VISION LIMITATION ---\nThe provider rejected the image attachment. Answer from text and menu data only; do not claim to have inspected image pixels.`,
+            };
+          }
+          return index === originalMessages.length - 1 ? { role: 'user', content: message } : entry;
+        }),
       };
+      finalRequestBody = textOnlyBody;
       aiResponse = await fetch(String(configRow.endpoint), {
         method: 'POST',
         headers: providerHeaders(provider, String(configRow.api_key)),
@@ -1135,9 +1196,9 @@ Rules:
     // message; a second failure is reported to the host as-is.
     if (!envelope) {
       const retryBody: Record<string, unknown> = {
-        ...requestBody,
+        ...finalRequestBody,
         messages: [
-          ...requestBody.messages as unknown[],
+          ...finalRequestBody.messages as unknown[],
           { role: 'assistant', content: raw || '(empty reply)' },
           { role: 'user', content: 'Your previous answer did not follow the mandatory output format. Answer the same request again as ONLY one JSON object with reply, taskComplete, unsupported and actions.' },
         ],
