@@ -3,6 +3,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 // Kept in lockstep by scripts/sync-menu-sections.sh — the deploy bundler only
 // stages the function's own folder, so a relative import cannot be used.
 import { SECTIONS as CATEGORY_SECTIONS } from './menuSections.ts';
+import { runMenuAudit, auditContextText } from './menuAudit.ts';
 
 /**
  * AI Menu Assistant — backend intelligence and execution layer.
@@ -38,6 +39,13 @@ CAPABILITIES
 - Clarify rather than guess: if a dish has several serving sizes or variants and the host does not say which one, ask which size they mean. If multiple dishes match a name, ask which dish they mean.
 - Never claim a change is saved unless the backend confirmed it. Report only results that were actually performed, exactly as confirmed.
 
+MENU AUDIT
+- A menu audit has been run for you and its confirmed results are listed under "MENU AUDIT". When the host asks for an audit or a menu review, walk through those findings in a friendly, prioritised way: start with HIGH severity (missing descriptions, missing allergy information, missing prices, duplicate dish names), then MEDIUM (missing images, empty categories), then LOW (wide price spreads, missing alcohol % on drinks, sold-out items, potential duplicates).
+- CLEARLY separate facts from suggestions. Items listed in the MENU AUDIT are confirmed issues detected from the real menu data. Anything else you suggest is a recommendation, not a fact — present recommendations with words like "you could consider" or "one idea".
+- Never invent an issue that is not in the MENU AUDIT list, and never state a number of dishes, prices, or categories that contradicts the menu data above.
+- After presenting findings, invite follow-up questions and offer to fix specific items (for example adding a missing description) — with the host's approval, using your normal editing actions.
+- Keep audits conversational: summarise the top findings first, then offer to go deeper into any area.
+
 TONE
 - Be concise, friendly and practical. Repeat the confirmed result in one short sentence (what changed, and the new value).`;
 
@@ -69,6 +77,7 @@ interface ScopedDish {
   serving: string;
   abv: string;
   available: boolean;
+  hasImage: boolean;
   options: ScopedServingOption[];
   variants: ScopedVariant[];
   ingredients2: ScopedIngredient[];
@@ -438,7 +447,7 @@ async function loadScopedMenu(supabase: Db, restaurantId: string, resourceType: 
   const scopeCol = resourceType === 'department' ? 'department_id' : 'event_id';
   const { data, error } = await supabase
     .from('dishes')
-    .select('id, name, description, ingredients, allergy, price, section, category, serving, abv, available')
+    .select('id, name, description, ingredients, allergy, price, section, category, serving, abv, available, image_url')
     .eq('restaurant_id', restaurantId)
     .eq(scopeCol, resourceId)
     .order('sort_order', { ascending: true });
@@ -456,6 +465,7 @@ async function loadScopedMenu(supabase: Db, restaurantId: string, resourceType: 
     serving: String(r.serving ?? ''),
     abv: String(r.abv ?? ''),
     available: r.available !== false,
+    hasImage: Boolean(r.image_url),
     options: [],
     variants: [],
     ingredients2: [],
@@ -969,6 +979,7 @@ Deno.serve(async (req: Request) => {
 
     emit({ type: 'activity', label: 'Loading conversation memory' });
     const memory = await loadMemory(supabase, restaurantId, resourceType, resourceId);
+    const audit = runMenuAudit(menu.dishes);
 
     // ── System prompt: Admin-configured value, or the built-in default. ──
     const { data: promptRow, error: promptError } = await supabase
@@ -1005,6 +1016,7 @@ Supported action types (use the dish NAME as it appears in the menu; never inven
 Rules:
 - If a dish has several serving sizes and the host does not say which one, DO NOT act. Ask which size in reply.
 - If several dishes match a name, DO NOT act. Ask which dish.
+- Menu audits are read-only: when the host asks for an audit, review or menu feedback, reply with the findings from the MENU AUDIT section and take NO actions unless the host then asks you to fix a specific item.
 - Prices are plain numbers with no currency text.
 - For add-on items use section "add_on" with category "food_add_ons" (food) or "drink_add_ons" (drinks).
 - Deletion: when the host asks to delete a dish, ALWAYS emit the delete_dish action immediately. The system asks the host to confirm — do NOT ask "are you sure" yourself in reply and do NOT refuse because deletion is destructive. Never emit delete_dish twice for the same request.`;
@@ -1036,6 +1048,7 @@ Rules:
             `${assistantPrompt}\n${envelopeInstructions}\n\n` +
             `${buildCategoryInventory(menu.dishes)}\n\n` +
             `--- CURRENT MENU (${resourceType}: ${resourceName}) ---\n${menuContextText(menu)}\n\n` +
+            `${auditContextText(audit)}\n\n` +
             (memory.summaries.length > 0
               ? `--- PREVIOUS COMPLETED TASKS (working memory) ---\n${memory.summaries.join('\n')}\n\n`
               : '') +
@@ -1227,6 +1240,7 @@ Rules:
           name, description: asText(p.description), ingredients: asText(p.ingredients),
           allergy: asText(p.allergy), price, section: scope.section, category: scope.category,
           serving: asText(p.serving), abv: asText(p.abv), available: p.available !== false,
+          hasImage: false,
           options: [], variants: [], ingredients2: [],
         };
         menu.dishes.push(newDish);
