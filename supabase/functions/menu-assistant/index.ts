@@ -78,6 +78,7 @@ interface ScopedDish {
   abv: string;
   available: boolean;
   hasImage: boolean;
+  imageUrl: string;
   options: ScopedServingOption[];
   variants: ScopedVariant[];
   ingredients2: ScopedIngredient[];
@@ -466,6 +467,7 @@ async function loadScopedMenu(supabase: Db, restaurantId: string, resourceType: 
     abv: String(r.abv ?? ''),
     available: r.available !== false,
     hasImage: Boolean(r.image_url),
+    imageUrl: String(r.image_url ?? ''),
     options: [],
     variants: [],
     ingredients2: [],
@@ -732,6 +734,17 @@ async function loadMemory(
     .reverse()
     .map((m) => ({ role: String(m.role), content: String(m.content ?? '') }));
   return { summaries, recent };
+}
+
+/**
+ * Finds the single dish whose name the host's message refers to. Vision
+ * attaches an image only when exactly one dish name occurs in the message and
+ * that dish has one — otherwise the message stays text-only.
+ */
+function findVisionDish(dishes: ScopedDish[], message: string): ScopedDish | null {
+  const text = normalizeName(message);
+  const matches = dishes.filter((d) => d.hasImage && d.imageUrl && text.includes(normalizeName(d.name)));
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function streamResponse(run: (emit: (event: unknown) => void) => Promise<void>): Response {
@@ -1038,6 +1051,18 @@ Rules:
       .filter((m) => m.role === 'host' || m.role === 'assistant')
       .map((m) => ({ role: m.role === 'host' ? 'user' : 'assistant', content: m.content }));
 
+    // ── Vision: when the host's message names exactly one dish that has an
+    // image, attach it as a multimodal part so the model can see the dish
+    // card's image. If the provider rejects the image part, the request is
+    // retried once as plain text (text-only fallback). ──
+    const visionDish = findVisionDish(menu.dishes, message);
+    const userContent: unknown = visionDish
+      ? [
+          { type: 'text', text: message },
+          { type: 'image_url', image_url: { url: visionDish.imageUrl } },
+        ]
+      : message;
+
     const requestBody: Record<string, unknown> = {
       model: configRow.model,
       temperature: Number(configRow.temperature ?? 0.8),
@@ -1056,7 +1081,7 @@ Rules:
             `Only the dishes listed above exist. The database is the source of truth.`,
         },
         ...historyForLlm,
-        { role: 'user', content: message },
+        { role: 'user', content: userContent },
       ],
     };
 
@@ -1070,11 +1095,28 @@ Rules:
       }
     }
 
-    const aiResponse = await fetch(String(configRow.endpoint), {
+    let aiResponse = await fetch(String(configRow.endpoint), {
       method: 'POST',
       headers: providerHeaders(provider, String(configRow.api_key)),
       body: JSON.stringify(requestBody),
     });
+    // Text-only fallback: a model or provider without vision support rejects
+    // the multimodal message part with an HTTP error. Retry once with the
+    // plain-text message so the turn still gets an answer.
+    if (!aiResponse.ok && visionDish) {
+      emit({ type: 'activity', label: 'Retrying without the image' });
+      const textOnlyBody: Record<string, unknown> = {
+        ...requestBody,
+        messages: (requestBody.messages as unknown[]).map((m, i) =>
+          i === (requestBody.messages as unknown[]).length - 1 ? { role: 'user', content: message } : m
+        ),
+      };
+      aiResponse = await fetch(String(configRow.endpoint), {
+        method: 'POST',
+        headers: providerHeaders(provider, String(configRow.api_key)),
+        body: JSON.stringify(textOnlyBody),
+      });
+    }
     if (!aiResponse.ok) {
       const detail = await aiResponse.text().catch(() => '');
       return void emit({
@@ -1242,6 +1284,7 @@ Rules:
           allergy: asText(p.allergy), price, section: scope.section, category: scope.category,
           serving: asText(p.serving), abv: asText(p.abv), available: p.available !== false,
           hasImage: false,
+          imageUrl: '',
           options: [], variants: [], ingredients2: [],
         };
         menu.dishes.push(newDish);
