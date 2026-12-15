@@ -549,9 +549,9 @@ function basketInstructions(): string {
     "You can change the guest's basket. Add one line per change, using the exact saved item names from the menu above:\n" +
     'BASKET: add 2 x <exact item name> (size <exact serving label>, variant <exact variant name>, no <exact ingredient>, +<exact add-on name>, note: <short request>)\n' +
     'BASKET: set 1 x <exact item name> (size <exact serving label>)\n' +
-    'BASKET: remove <exact item name> (size <exact serving label>)\n' +
+    'BASKET: remove [2 x] <exact item name> (size <exact serving label>, variant <exact variant name>, no <exact ingredient>, +<exact add-on name>)\n' +
     'BASKET: clear\n' +
-    "'add' puts items in the basket, 'set' changes the quantity of an item already in the basket, 'remove' takes an item out of the basket, 'clear' empties the basket. " +
+    "'add' puts items in the basket, 'set' changes the quantity of an item already in the basket, 'remove' takes an item out of the basket ('remove 2 x …' removes 2 units and keeps the rest; without a number the whole item goes), 'clear' empties the basket. " +
     'One change per BASKET line. Only use names copied exactly from the SAVED MENU. Never use BASKET for combos — combos are chosen from their cards only. ' +
     'The VISITOR BASKET block above is the authoritative current basket — always check it before answering questions about the basket. ' +
     'EVERY basket change MUST have its own BASKET line in the same reply. A change without a BASKET line does not happen — never say you changed the basket unless you emitted the BASKET line for it. ' +
@@ -755,7 +755,11 @@ function resolveDirective(directive: string, menu: DishRow[], sectionFilter: str
 
 /**
  * A basket operation proposed by the model, after server-side validation.
- * `quantity === null` on a remove means "all lines matching the dish name".
+ * On `remove`, `quantity === null` means "remove every matching line"; a number
+ * means "remove up to that many units, keeping the rest". On `set` and
+ * `remove`, the serving/variant/add-on/note fields identify the exact basket
+ * line configuration when the model named one — an operation must never touch
+ * a different configuration of the same dish.
  * `note` is a short guest-facing explanation produced by the resolver when an
  * operation could not be applied (ambiguity, missing size, unknown item).
  */
@@ -916,7 +920,7 @@ export function resolveBasketOps(
     }
 
     let quantity: number | null = null;
-    if (action === 'add' || action === 'set') {
+    {
       const parsed = parseQuantityToken(rest);
       quantity = parsed.quantity;
       rest = parsed.rest;
@@ -961,11 +965,6 @@ export function resolveBasketOps(
       continue;
     }
 
-    if (action === 'remove') {
-      ops.push({ action: 'remove', dishId: dish.id, dishName: dish.name, servingLabel: sizeLabel ?? null });
-      continue;
-    }
-
     const serving = matchServingOption(dish.id, sizeLabel, optionsByDish);
     if (sizeLabel && !serving) {
       notes.push(`"${dish.name}" does not have a "${sizeLabel}" size. Available sizes: ${(optionsByDish.get(dish.id) ?? []).filter((o) => o.is_active).map((o) => o.label).join(', ') || 'none'}.`);
@@ -1003,6 +1002,27 @@ export function resolveBasketOps(
     }
     if (addOnRows.length !== addOnNames.length) continue;
 
+    if (action === 'remove') {
+      ops.push({
+        action: 'remove',
+        dishId: dish.id,
+        dishName: dish.name,
+        // null = remove all matching lines; a number = remove that many units.
+        quantity: quantity ?? null,
+        // Configuration identity is included when named so the frontend
+        // removes exactly the requested variant of the dish. Null fields mean
+        // "any configuration" (the guest did not specify one).
+        servingOptionId: serving?.id ?? null,
+        servingLabel: serving?.label ?? null,
+        variantId: variant?.id ?? null,
+        variantName: variant?.name ?? null,
+        addOns: addOnRows.map((a) => ({ id: a.id, name: a.name, price: a.price })),
+        removedIngredientIds: removedIngredients.map((i) => i.id),
+        removedIngredientLabels: removedIngredients.map((i) => i.label),
+      });
+      continue;
+    }
+
     if (action === 'set') {
       ops.push({
         action: 'set',
@@ -1011,6 +1031,11 @@ export function resolveBasketOps(
         quantity: quantity ?? 1,
         servingOptionId: serving?.id ?? null,
         servingLabel: serving?.label ?? null,
+        variantId: variant?.id ?? null,
+        variantName: variant?.name ?? null,
+        addOns: addOnRows.map((a) => ({ id: a.id, name: a.name, price: a.price })),
+        removedIngredientIds: removedIngredients.map((i) => i.id),
+        removedIngredientLabels: removedIngredients.map((i) => i.label),
         note: noteText ? noteText.slice(0, MAX_BASKET_NOTE_CHARS) : undefined,
       });
       continue;

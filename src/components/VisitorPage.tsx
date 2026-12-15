@@ -145,6 +145,35 @@ function serializeBasketForChat(basket: BasketItem[]) {
   }));
 }
 
+/**
+ * Finds basket lines matching an operation's configuration identity: dish,
+ * serving option, variant, add-ons and removed ingredients. Null/absent op
+ * fields mean "any" for that dimension, so an operation the model described
+ * loosely still applies — but when the model DID specify a configuration, only
+ * the exact matching line is touched, never a different one of the same dish.
+ */
+function matchBasketLine(basket: BasketItem[], op: ChatBasketOp, servingOptionId?: string): BasketItem[] {
+  const opKey = basketLineKey({
+    removedIngredientIds: op.removedIngredientIds ?? [],
+    additionalRequest: op.additionalRequest ?? '',
+    variantId: op.variantId ?? undefined,
+    addOns: (op.addOns ?? []).map((a) => ({ id: a.id, name: a.name, price: a.price, imageUrl: null, category: '' })),
+  });
+  return basket.filter((item) => {
+    if (item.dishId !== op.dishId || item.comboId) return false;
+    if (servingOptionId !== undefined && (item.servingOptionId ?? null) !== (servingOptionId ?? null)) return false;
+    if (op.servingLabel && item.servingLabel !== op.servingLabel) return false;
+    if (op.variantId && item.variantId !== op.variantId) return false;
+    if (op.variantName && item.variantName !== op.variantName) return false;
+    // Only constrain dimensions the op actually named: an op with no add-ons /
+    // removed ingredients matches lines that have them (the guest did not
+    // specify a configuration there).
+    if ((op.addOns?.length ?? 0) > 0 && basketLineKey(item) !== opKey) return false;
+    if ((op.removedIngredientIds?.length ?? 0) > 0 && basketLineKey(item) !== opKey) return false;
+    return true;
+  });
+}
+
 function useVisibleHeight(ref: RefObject<HTMLDivElement>, active: boolean, suppressOffset: boolean) {
   useEffect(() => {
     if (!active) return;
@@ -204,6 +233,11 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
   const [welcomeImages, setWelcomeImages] = useState<string[]>([]);
   const [backgroundFailed, setBackgroundFailed] = useState(false);
   const [basket, setBasket] = useState<BasketItem[]>([]);
+  // Mirror of the basket state for synchronous reads inside applyChatOps —
+  // guarantees each chat operation runs against the latest basket even when
+  // several operations land in the same reply or a send is in flight during a
+  // manual basket edit.
+  const basketRef = useRef<BasketItem[]>([]);
   const [basketServingOptions, setBasketServingOptions] = useState<Record<string, DishServingOption[]>>({});
   const [addOns, setAddOns] = useState<AddOnOption[]>([]);
   const [overlay, setOverlay] = useState<VisitorOverlay>(null);
@@ -380,6 +414,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
 
   // ── Persist basket ──
   useEffect(() => {
+    basketRef.current = basket;
     if (!scopeRef.current) return;
     saveBasket(scopeRef.current, basket);
     if (basket.length > 0) setBasketBadge(true);
@@ -991,90 +1026,109 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     if (ops.length === 0 && notes.length === 0) return [];
     const failures: string[] = [];
     let opCount = 0;
-    setBasket((prev) => {
-      let next = prev;
-      let changed = false;
-      for (const op of ops) {
-        if (op.action === 'clear') {
-          // Combos are manual-only: chat can never remove them, even on clear.
-          const remaining = next.filter((item) => item.comboId);
-          if (remaining.length !== next.length) changed = true;
-          next = remaining;
-          opCount += 1;
+    // Computed against the ref (always the latest basket, including manual
+    // edits made while a reply was in flight) instead of a state snapshot,
+    // so sequential operations and overlapping requests cannot be applied to
+    // an outdated basket.
+    let next = basketRef.current;
+    let changed = false;
+    for (const op of ops) {
+      if (op.action === 'clear') {
+        // Combos are manual-only: chat can never remove them, even on clear.
+        const remaining = next.filter((item) => item.comboId);
+        if (remaining.length !== next.length) changed = true;
+        next = remaining;
+        opCount += 1;
+        continue;
+      }
+      if (!op.dishId) {
+        failures.push(op.dishName
+          ? `I could not update "${op.dishName}" — the item was not identified on the menu.`
+          : 'One requested basket change could not be applied because the item was not identified on the menu.');
+        continue;
+      }
+      if (op.action === 'add' && op.dishName) {
+        // The backend resolves names against the scoped menu and returns
+        // canonical IDs and prices, so the chat path never guesses and never
+        // depends on a card being present. Only a real menu row can arrive here.
+        const addOns: AddOnOption[] = (op.addOns ?? []).map((a) => ({
+          id: a.id,
+          name: a.name,
+          price: a.price,
+          imageUrl: null,
+          category: '',
+        }));
+        next = mergeBasketLine(next, {
+          dishId: op.dishId,
+          name: op.dishName,
+          price: unitPriceWithExtras(op.price ?? '0', op.variantAdditionalPrice, addOns),
+          imageUrl: null,
+          section: op.section ?? 'food',
+          quantity: Math.max(1, Math.min(99, op.quantity ?? 1)),
+          servingOptionId: op.servingOptionId ?? null,
+          servingLabel: op.servingLabel ?? null,
+          removedIngredientIds: op.removedIngredientIds ?? [],
+          removedIngredientLabels: op.removedIngredientLabels ?? [],
+          additionalRequest: op.additionalRequest ?? '',
+          variantId: op.variantId ?? undefined,
+          variantName: op.variantName ?? undefined,
+          variantAdditionalPrice: op.variantAdditionalPrice ?? undefined,
+          addOns,
+        });
+        changed = true;
+        opCount += 1;
+        continue;
+      }
+      if (op.action === 'set') {
+        const target = matchBasketLine(next, op, op.servingOptionId ?? undefined)[0];
+        if (!target) {
+          failures.push(`"${op.dishName ?? 'That item'}" is not in your basket, so I could not change its quantity.`);
           continue;
         }
-        if (!op.dishId) {
-          failures.push(op.dishName
-            ? `I could not update "${op.dishName}" — the item was not identified on the menu.`
-            : 'One requested basket change could not be applied because the item was not identified on the menu.');
-          continue;
-        }
-        if (op.action === 'add' && op.dishName) {
-          // The backend resolves names against the scoped menu and returns
-          // canonical IDs and prices, so the chat path never guesses and never
-          // depends on a card being present. Only a real menu row can arrive here.
-          const addOns: AddOnOption[] = (op.addOns ?? []).map((a) => ({
-            id: a.id,
-            name: a.name,
-            price: a.price,
-            imageUrl: null,
-            category: '',
-          }));
-          next = mergeBasketLine(next, {
-            dishId: op.dishId,
-            name: op.dishName,
-            price: unitPriceWithExtras(op.price ?? '0', op.variantAdditionalPrice, addOns),
-            imageUrl: null,
-            section: op.section ?? 'food',
-            quantity: Math.max(1, Math.min(99, op.quantity ?? 1)),
-            servingOptionId: op.servingOptionId ?? null,
-            servingLabel: op.servingLabel ?? null,
-            removedIngredientIds: op.removedIngredientIds ?? [],
-            removedIngredientLabels: op.removedIngredientLabels ?? [],
-            additionalRequest: op.additionalRequest ?? '',
-            variantId: op.variantId ?? undefined,
-            variantName: op.variantName ?? undefined,
-            variantAdditionalPrice: op.variantAdditionalPrice ?? undefined,
-            addOns,
-          });
-          changed = true;
-          opCount += 1;
-          continue;
-        }
-        if (op.action === 'set') {
-          const candidates = next.filter((item) => item.dishId === op.dishId && !item.comboId);
-          const target = op.servingOptionId
-            ? candidates.find((item) => item.servingOptionId === op.servingOptionId) ?? candidates[0]
-            : candidates[0];
-          if (!target) {
-            failures.push(`"${op.dishName ?? 'That item'}" is not in your basket, so I could not change its quantity.`);
+        const quantity = Math.max(1, Math.min(99, op.quantity ?? 1));
+        next = next.map((item) => (item === target ? { ...item, quantity } : item));
+        changed = true;
+        opCount += 1;
+        continue;
+      }
+      if (op.action === 'remove') {
+        const removeQuantity = op.quantity ?? null;
+        const remaining: BasketItem[] = [];
+        let unitsRemoved = 0;
+        let matchedAny = false;
+        for (const item of next) {
+          // Once the quota is met, stop removing but keep every later line —
+          // an early exit here would drop trailing basket lines entirely.
+          const quotaMet = removeQuantity !== null && unitsRemoved >= removeQuantity;
+          const matches =
+            !quotaMet && item.dishId === op.dishId && !item.comboId && matchBasketLine([item], op, op.servingOptionId ?? undefined).length > 0;
+          if (!matches) {
+            remaining.push(item);
             continue;
           }
-          const quantity = Math.max(1, Math.min(99, op.quantity ?? 1));
-          next = next.map((item) => (item === target ? { ...item, quantity } : item));
-          changed = true;
-          opCount += 1;
+          matchedAny = true;
+          // With a quantity: remove units across matching lines, keeping any
+          // remainder. Without: the whole matching line goes.
+          const take = removeQuantity === null ? item.quantity : Math.min(item.quantity, removeQuantity - unitsRemoved);
+          if (take >= item.quantity) continue;
+          remaining.push({ ...item, quantity: item.quantity - take });
+          unitsRemoved += take;
+        }
+        if (!matchedAny) {
+          failures.push(`"${op.dishName ?? 'That item'}" was not in your basket, so nothing was removed.`);
           continue;
         }
-        if (op.action === 'remove') {
-          const before = next.length;
-          const remaining = next.filter(
-            (item) =>
-              !(item.dishId === op.dishId && !item.comboId && (!op.servingLabel || item.servingLabel === op.servingLabel))
-          );
-          if (remaining.length !== before) {
-            changed = true;
-            opCount += 1;
-          } else {
-            failures.push(`"${op.dishName ?? 'That item'}" was not in your basket, so nothing was removed.`);
-          }
-          next = remaining;
-          continue;
-        }
+        if (unitsRemoved > 0 || remaining.length !== next.length) changed = true;
+        opCount += 1;
+        next = remaining;
+        continue;
       }
-      return changed ? next : prev;
-    });
-    if (opCount > 0) setBasketBadge(true);
+    }
+    if (changed) {
+      basketRef.current = next;
+      setBasket(next);
+      setBasketBadge(true);
+    }
     return [...failures, ...notes].filter(Boolean);
   }
 
@@ -1277,7 +1331,9 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
               index === messages.length - 1 &&
               !sending &&
               checkoutOffer &&
-              basketCount > 0;
+              basketCount > 0 &&
+              // Same availability guard as the basket panel's checkout button.
+              !checkoutBlocked;
             return (
               <MessageBubble
                 key={message.id}
