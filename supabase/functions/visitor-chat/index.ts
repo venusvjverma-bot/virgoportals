@@ -877,19 +877,28 @@ export function resolveBasketOps(
       continue;
     }
 
+    // Models drift between tenses ("added", "adding") and occasionally omit the
+    // action word entirely. Every phrasing resolves to an action — a bare line
+    // is treated as an add — so a directive is never silently dropped while the
+    // prose still reports it as done. Anything unresolvable falls through to
+    // the "could not find" note below, which the guest sees.
     let action: BasketOp['action'];
     let rest: string;
-    if (/^add\s+/i.test(directive)) {
+    const addMatch = directive.match(/^(?:adds?|adding|added)\s+(.*)$/i);
+    const setMatch = directive.match(/^(?:sets?|setting)\s+(.*)$/i);
+    const removeMatch = directive.match(/^(?:remove|removes?|removing|removed)\s+(.*)$/i);
+    if (addMatch) {
       action = 'add';
-      rest = directive.replace(/^add\s+/i, '');
-    } else if (/^set\s+/i.test(directive)) {
+      rest = addMatch[1];
+    } else if (setMatch) {
       action = 'set';
-      rest = directive.replace(/^set\s+/i, '');
-    } else if (/^remove\s+/i.test(directive)) {
+      rest = setMatch[1];
+    } else if (removeMatch) {
       action = 'remove';
-      rest = directive.replace(/^remove\s+/i, '');
+      rest = removeMatch[1];
     } else {
-      continue;
+      action = 'add';
+      rest = directive;
     }
 
     let quantity: number | null = null;
