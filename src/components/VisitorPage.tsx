@@ -552,8 +552,10 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
   async function handleLanguageSelect(lang: string) {
     setLanguage(lang);
     setShowSelector(false);
-    // If chat was restored, don't send a duplicate greeting
-    if (chatRestored) return;
+    // If restored history actually exists, don't send a duplicate greeting.
+    // Checking the transcript length too prevents an empty conversation from
+    // ever being skipped when the flag is stale.
+    if (chatRestored && transcriptRef.current.length > 0) return;
     void sendGreeting(lang);
   }
 
@@ -704,6 +706,9 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     setPresentationDependencies({});
     setCompletedPresentationIds(new Set());
     setCheckoutOffer(false);
+    // The restored conversation no longer exists, so the next language
+    // selection must send a fresh greeting instead of being skipped.
+    setChatRestored(false);
     if (scopeRef.current) clearChatHistory(scopeRef.current);
     // Language is NOT persisted — selector shows again
     setLanguage(null);
