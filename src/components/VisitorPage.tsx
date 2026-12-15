@@ -998,7 +998,12 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
           opCount += 1;
           continue;
         }
-        if (!op.dishId) continue;
+        if (!op.dishId) {
+          failures.push(op.dishName
+            ? `I could not update "${op.dishName}" — the item was not identified on the menu.`
+            : 'One requested basket change could not be applied because the item was not identified on the menu.');
+          continue;
+        }
         if (op.action === 'add' && op.dishName) {
           // The backend resolves names against the scoped menu and returns
           // canonical IDs and prices, so the chat path never guesses and never
@@ -1047,13 +1052,18 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
           continue;
         }
         if (op.action === 'remove') {
+          const before = next.length;
           const remaining = next.filter(
             (item) =>
               !(item.dishId === op.dishId && !item.comboId && (!op.servingLabel || item.servingLabel === op.servingLabel))
           );
-          if (remaining.length !== next.length) changed = true;
+          if (remaining.length !== before) {
+            changed = true;
+            opCount += 1;
+          } else {
+            failures.push(`"${op.dishName ?? 'That item'}" was not in your basket, so nothing was removed.`);
+          }
           next = remaining;
-          opCount += 1;
           continue;
         }
       }
