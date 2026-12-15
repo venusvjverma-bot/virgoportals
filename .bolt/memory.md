@@ -6,7 +6,7 @@
 - Host Dashboard lets hosts customize their AI Assistant; Host Settings includes "Reset email ID" (reauth → new email → pending → confirm) and "Change password" (frontend-only).
 - Visitor Checkout handles department/event orders (Stripe Hosted Checkout); Host Subscription Checkout out of scope.
 - Stripe Connect Gateway: status-driven flows (not_connected, setup_required, pending_verification, action_required, connected).
-- **Conversational ordering (planned, not implemented):** Visitor Chat to become a full conversational ordering assistant — real basket operations, guest-info collection, Pay Online / Pay to Staff handshake — without touching the existing manual Basket/Checkout UI or backend flows.
+- **Visitor Chat basket-modification scope (decided direction):** chat limited to basket add/update/remove only — mirroring what guests do manually — plus an on-demand handoff to the existing checkout page. No checkout, payment, or order-creation handling in chat. Manual Basket/Checkout flows fully preserved; both paths edit the same basket.
 
 ## Brand personality & voice
 
@@ -36,8 +36,8 @@
 - **Deployed:** memory retrieval fix (full `markdown_summary` in task memory; role filtering at query level; system outcomes excluded); category catalog in `src/lib/menuSections.ts` (20) mirrored at `supabase/functions/menu-assistant/menuSections.ts` via `scripts/sync-menu-sections.sh`; read-only Menu Intelligence audit injected into prompt; vision capability (single-dish-with-image messages sent as OpenAI-style multimodal `image_url` parts with real public storage URL, silent text-only fallback on HTTP error, no base64/backend pixel handling).
 - Verification style: focused code-level/bundled checks (esbuild bundle + Node run), no Deno in sandbox, avoid live LLM calls unless requested.
 - **Variant bug (investigated, awaiting approval — nothing changed):** `set_variant` branch fabricates IDs `${dish.id}:v${i}` after `replaceVariants()`; second `set_variant`/`remove_variant` passes fabricated ID into `.update().eq('id', …)` → Postgres error. Fix: re-read variants from DB after each `replaceVariants()` in `set_variant` and `remove_variant`; `set_serving_option` has same latent pattern.
-- **Conversational ordering plan (inspection only, approved direction):** model proposes structured `basketActions` in `visitor-chat`; backend resolves/validates names→scoped IDs (reject ambiguous names, unavailable dishes, invalid options/quantities) and returns canonical data; frontend applies via a shared basket reducer (same merge/line-key rules as manual cards) persisting through `visitorStorage.ts`. Guest info collected conversationally but tracked in a frontend checkout draft (mobile/country code, table/room, confirmation, tip, payment method) validated with `CheckoutView` rules. Pay button routes through existing `createOrder()` + `visitor-orders` (server revalidates prices/totals/availability, owns idempotency); Pay Online reuses Stripe URL + `persistReturnContext()` + verification; Pay to Staff reuses manual handshake. `visitor-chat` prompt currently forbids orders/payments and must be updated. One idempotency key per attempt, disabled Pay during submission, basket freeze, stale-response guards, no new DB tables/migrations in v1.
-- Manual flow constraint: Basket/Checkout UI, Pay to Staff behavior, and Stripe integration must remain unchanged — conversational ordering is additive only.
+- **Visitor chat basket-mod plan (feasibility confirmed, approved scope):** model proposes structured basket actions (add/update/remove) in `visitor-chat` (current prompt forbids orders — must be updated); backend validates against real scoped menu (no fabricated/sold-out/wrong-restaurant dishes; ambiguous names → clarifying question); frontend applies validated actions to the existing basket (same storage path as manual edits). Checkout handoff is chat → open existing checkout page, nothing more. No DB changes, no payment changes. Combos recommended manual-only in v1.
+- Manual flow constraint: Basket/Checkout UI, Pay to Staff behavior, and Stripe integration must remain unchanged — chat basket control is additive only.
 
 ## Open questions & assumptions
 
@@ -46,4 +46,4 @@
 - Variant-bug fix pending user approval.
 - Vision: live but unverified against user's configured provider; silent text-only fallback masks failures.
 - Provider may fetch public image URLs unreliably — untested.
-- Conversational ordering: implementation plan approved in principle but no stage started; `suggestionsOnly` requests must never return executable actions; behavior when basket is edited manually mid-chat-checkout needs final UX decision.
+- Visitor chat basket-mod: implementation not started; combo items chat-orderable in v1 vs manual-only needs confirmation; UX for manual basket edits mid-chat-conversation (stale chat actions) needs a final decision.
