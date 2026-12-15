@@ -22,7 +22,7 @@
 - Deactivation UI: three-step flow; deactivated portal shows friendly portal-unavailable card for QR scans.
 - Assistant chat overlay: dynamic bubbles; activity events as grey italic text cleared on task completion; typewriter only for new replies; auto-scroll only when at bottom; desktop fixed bottom-right, mobile bottom-anchored ~70% height with `overscroll-contain`; minimize → floating pill; per-resource context.
 - Chat checkout handoff: "Go to checkout" button rendered on the latest assistant reply when offered and basket has items; opens existing checkout page only.
-- Visitor chat initial flow: language selector → AI greeting; if chat is empty and selector hidden and not sending, show a small loader ("getting ready") bubble state. Do not redesign welcome experience.
+- Visitor chat initial flow: language selector → AI greeting; small loader ("getting ready") bubble state while idle. Do not redesign welcome experience.
 
 ## Decisions, constraints & rationale
 
@@ -37,12 +37,12 @@
 - Menu Assistant Stages complete. Edge function `menu-assistant`: auth → ownership → resource-scope validation → scoped menu load → LLM via `chatModel` → strict `{reply, actions, taskComplete}` envelope → backend executes all actions; LLM never touches DB; frontend/LLM IDs never trusted; combos refused. History: ≤25 task summaries + 24 recent messages per resource. Credits gated per turn; rate limits 30/min per host, 120/5min per restaurant; 2,000-char cap; tolerant JSON parser + one corrective retry. Vision via multimodal `image_url` parts with silent text-only fallback. Category catalog: `src/lib/menuSections.ts` (20 sections, mirrored via `scripts/sync-menu-sections.sh`).
 - Visitor chat backend (`visitor-chat/index.ts`): `extractDirectives` captures `BASKET:`/`CHECKOUT:` lines; `resolveBasketOps` validates ops against real scoped menu + actual basket (sold-out rejected, exact-name wins, ambiguous → clarifying note; backend returns canonical dish data — frontend never depends on cards). Frontend: shared `mergeBasketLine` in `src/lib/basketLine.ts`; `basketForChat` serializer; `applyChatOps` pure computation; handoff flag persisted in `visitorStorage.ts`. Combos protected even from chat "empty basket". Quantities capped at 99.
 - Deployed fix — model compliance drift: hardened instructions (basket context authoritative; every change needs its own line) + one-shot corrective retry when a basket change is requested but no directive emitted.
-- Deployed fix — intermittent "confirmed but not added" (e.g. Sweet Corn): (1) "none" serving-size value treated as real size name → backend now recognizes "none" as "no size"; (2) false-confirmation safety retry skipped when reply ended in a question mark → now any reply claiming basket success triggers the retry. All 11 behavior checks passed; `replyClaimsBasketSuccess` exported for tests. Awaiting user's live confirmation.
-- Diagnosed (no code change yet) — chat text vs basket UI mismatch: two sources of truth; basket UI shows current basket, chat shows verbatim assistant text persisted locally from an earlier moment. Agreed direction: basket is the sole authoritative source; stop displaying stored/model-generated totals as live.
+- Deployed fix — intermittent "confirmed but not added" (e.g. Sweet Corn): "none" serving-size treated as "no size"; false-confirmation safety retry triggers on any reply claiming basket success. All 11 behavior checks passed; `replyClaimsBasketSuccess` exported for tests.
+- Chat text vs basket UI mismatch (diagnosed, no code change yet): basket is the sole authoritative source; stop displaying stored/model-generated totals as live.
 - Resolver hardening: accepts past-tense/gerund phrasings; missing action word defaults to `add`; unrecognized lines become visible clarification notes, never silently dropped.
+- **Deployed fix — visitor chat greeting dead state:** in `src/components/VisitorPage.tsx`, `handleResetChat` now calls `setChatRestored(false)` before clearing history, and `handleLanguageSelect` guard is `if (chatRestored && transcriptRef.current.length > 0) return;` so only genuinely restored history skips the greeting. Only file touched; no basket/backend/checkout/storage changes. Typecheck + build clean; runtime scenarios not browser-executed in sandbox — awaiting user's live confirmation (reset chat / post-order → re-select language → greeting appears).
 - Verification style: focused code-level checks, behavioral/live tests; no Deno in sandbox; live multi-turn tests use a throwaway test department (restore archived state, clean up after).
 - Known variant bug (fix pending approval): `set_variant` fabricates IDs after `replaceVariants()`; second op passes fabricated ID into update → Postgres error. Planned fix: re-read variants from DB after each `replaceVariants()` (also `set_serving_option`).
-- **Diagnosed (no code change yet) — visitor chat greeting dead state:** in `src/components/VisitorPage.tsx`, `handleResetChat` (also called on post-order confirmation close) clears messages/history/language and re-shows the selector but does not reset `chatRestored`; since `handleLanguageSelect` returns early when `chatRestored` is true, re-selecting a language skips `sendGreeting` — leaving messages empty, selector hidden, `sending` false → tiny loader renders. Greeting request never starts; LLM not involved. Became common after chat-driven basket use and post-order resets. Minimal plan: add `setChatRestored(false)` in `handleResetChat`, plus optional defensive guard `if (chatRestored && transcriptRef.current.length > 0) return;` in `handleLanguageSelect`. Awaiting approval.
 
 ## Open questions & assumptions
 
@@ -51,4 +51,4 @@
 - Variant-bug fix pending user approval.
 - Vision: unverified against user's configured provider; silent text-only fallback masks failures; provider may fetch public image URLs unreliably — untested.
 - Visitor chat: live Stripe checkout end-to-end verified only by code review — recommend a Stripe test-mode order.
-- Stale chat…
+- Greeting fix: needs live confirmation that reset/post-order flows now produce a greeting.
