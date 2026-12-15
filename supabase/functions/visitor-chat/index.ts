@@ -844,6 +844,9 @@ function matchRemovableIngredient(dishId: string, label: string, ingredientsByDi
 const BASKET_INTENT_RE =
   /\b(add|adds|adding|added|remove|removes|removing|removed|take\s.*out|takes\s.*out|swap|replace|change|changed|make\s+it|make\s+that|instead|another|extra|quantity|basket|order|give\s+me|can\s+i\s+get|can\s+i\s+have|i\s+want|i\s*['’]?ll\s+have|i\s+would\s+like)\b/i;
 
+/** Labels the model emits to mean "this item has no size/options" — not real labels. */
+const NONE_LIKE_RE = /^(?:none|no size|no serving|no option|n\/?a|null|nil|-)$/i;
+
 /** Parses `2 x`, `2x` or a bare number out of the leading token(s). */
 function parseQuantityToken(value: string): { quantity: number | null; rest: string } {
   const match = value.match(/^(\d+)\s*(?:x|×|pcs|pieces?)?\s+(.+)$/i);
@@ -928,8 +931,13 @@ export function resolveBasketOps(
       return value || null;
     };
 
-    const sizeLabel = detail('size');
-    const variantLabel = detail('variant');
+    // "(size none)" means the model had no size to name — treating "none" as a
+    // literal size would drop adds behind a bogus clarification note and make
+    // removals match no basket line at all.
+    const sizeRaw = detail('size');
+    const variantRaw = detail('variant');
+    const sizeLabel = sizeRaw && NONE_LIKE_RE.test(sizeRaw) ? null : sizeRaw;
+    const variantLabel = variantRaw && NONE_LIKE_RE.test(variantRaw) ? null : variantRaw;
     const noteText = detail('note');
     const addOnNames = (detail('+') ? detail('+')!.split(',').map((s) => s.trim()).filter(Boolean) : []).slice(0, BASKET_MAX_ADDONS_PER_ITEM);
     const noParts = (detail('no') ? detail('no')!.split(',').map((s) => s.trim()).filter(Boolean) : []);
@@ -1093,6 +1101,16 @@ function detectRequestedSections(message: string): string[] | null {
     }
   }
   return detected.length > 0 ? detected : null;
+}
+
+/**
+ * Matches prose that reports a basket change as already done. This is the reply
+ * that most misleads the guest when no BASKET line accompanied it. A pure
+ * clarifying question ("Which size would you like?") does not match, so it
+ * never triggers the corrective retry.
+ */
+export function replyClaimsBasketSuccess(reply: string): boolean {
+  return /\b(added|i['’]?ve added|i have added|has been added|added to (?:your|the) basket|done|certainly|absolutely|of course)\b/i.test(reply);
 }
 
 function extractTokenCount(value: unknown): number | null {
@@ -1431,15 +1449,19 @@ Deno.serve(async (req: Request) => {
     // Compliance net: models sometimes describe a basket change in prose while
     // omitting the required BASKET line, which would leave the real basket
     // untouched while the text claims success. When the guest clearly asked for
-    // a basket change and the reply has no directive and no clarifying
-    // question, retry once with an explicit corrective instruction.
+    // a basket change and the reply either claims success or has no directive
+    // and asks no clarifying question, retry once with a corrective instruction.
+    // A success claim triggers the net even when the reply also asks a
+    // follow-up question ("Added — anything else?"), which previously disabled
+    // it entirely.
     let extraUsage: { input: number; output: number } | null = null;
+    const claimsSuccess = !suggestionsOnly && !rawReply.includes('BASKET:') && replyClaimsBasketSuccess(rawReply);
     if (
       !suggestionsOnly &&
       parsed.basketDirectives.length === 0 &&
-      !rawReply.includes('?') &&
       message &&
-      BASKET_INTENT_RE.test(message)
+      BASKET_INTENT_RE.test(message) &&
+      (claimsSuccess || !rawReply.includes('?'))
     ) {
       const retryBody: Record<string, unknown> = {
         ...requestBody,
