@@ -152,6 +152,10 @@ function serializeBasketForChat(basket: BasketItem[]) {
  * loosely still applies — but when the model DID specify a configuration, only
  * the exact matching line is touched, never a different one of the same dish.
  */
+function replyClaimsBasketSuccess(reply: string): boolean {
+  return /\b(added|i['’]?ve added|i have added|has been added|added to (?:your|the) basket|removed|taken out|done|certainly|absolutely|of course)\b/i.test(reply);
+}
+
 function matchBasketLine(basket: BasketItem[], op: ChatBasketOp, servingOptionId?: string): BasketItem[] {
   const opKey = basketLineKey({
     removedIngredientIds: op.removedIngredientIds ?? [],
@@ -333,10 +337,9 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
           scopeRef.current = scope;
 
           // Restore basket from localStorage
-          const savedBasket = loadBasket(scope);
-          if (savedBasket && savedBasket.length > 0) {
-            setBasket(savedBasket);
-          }
+          const savedBasket = loadBasket(scope) ?? [];
+          basketRef.current = savedBasket;
+          setBasket(savedBasket);
           setCheckoutOffer(loadCheckoutOffer(scope));
 
           // Fetch dish images for the welcome screen background (department/event only)
@@ -546,7 +549,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
           suggestionsOnly: true,
           history: toHistory(transcriptRef.current),
           language,
-          basket: basket.map((item) => ({
+          basket: basketRef.current.map((item) => ({
             name: item.name,
             price: item.price,
             quantity: item.quantity,
@@ -608,7 +611,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
         message: 'Please greet me.',
         history: [],
         language: lang,
-        basket: serializeBasketForChat(basket),
+        basket: serializeBasketForChat(basketRef.current),
       });
       const botMessage: ChatMessage = {
         id: crypto.randomUUID(),
@@ -677,14 +680,17 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
         message: text,
         history,
         language,
-        basket: serializeBasketForChat(basket),
+        basket: serializeBasketForChat(basketRef.current),
       });
       const opNotes = applyChatOps(result.basketOps ?? { ops: [], notes: [] });
       setCheckoutOffer(result.checkoutOffer === true);
+      const reply = opNotes.length > 0 && replyClaimsBasketSuccess(result.reply)
+        ? 'I could not update your basket. Please check the note below and try again.'
+        : result.reply;
       const botMessage: ChatMessage = {
         id: crypto.randomUUID(),
         role: 'bot',
-        text: result.reply,
+        text: reply,
         dishes: result.dishes ?? [],
         combos: result.combos ?? [],
         sectionHeadings: result.sectionHeadings ?? null,

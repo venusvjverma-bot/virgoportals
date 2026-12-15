@@ -847,6 +847,15 @@ function matchRemovableIngredient(dishId: string, label: string, ingredientsByDi
  */
 const BASKET_INTENT_RE =
   /\b(add|adds|adding|added|remove|removes|removing|removed|take\s.*out|takes\s.*out|swap|replace|change|changed|make\s+it|make\s+that|instead|another|extra|quantity|basket|order|give\s+me|can\s+i\s+get|can\s+i\s+have|i\s+want|i\s*['’]?ll\s+have|i\s+would\s+like)\b/i;
+const AFFIRMATIVE_RE = /^(?:yes|yeah|yep|sure|please|go\s+ahead|okay|ok|that\s+one|this\s+one|add\s+it|do\s+it)\b/i;
+const BASKET_OFFER_RE = /\b(?:shall|should|would\s+you\s+like|do\s+you\s+want|want\s+me|can\s+i)\b.{0,100}\badd\b/i;
+
+function basketChangeRequested(message: string | undefined, history: HistoryMessage[]): boolean {
+  if (!message) return false;
+  if (BASKET_INTENT_RE.test(message)) return true;
+  if (!AFFIRMATIVE_RE.test(message)) return false;
+  return history.slice(-6).some((entry) => entry.role === 'assistant' && BASKET_OFFER_RE.test(entry.content));
+}
 
 /** Labels the model emits to mean "this item has no size/options" — not real labels. */
 const NONE_LIKE_RE = /^(?:none|no size|no serving|no option|n\/?a|null|nil|-)$/i;
@@ -1158,6 +1167,7 @@ Deno.serve(async (req: Request) => {
     const language = (body?.language as string | undefined)?.trim() ?? '';
     const validLanguage = SUPPORTED_LANGUAGES.has(language) ? language : '';
     const basketItems = Array.isArray(body?.basket) ? (body.basket as BasketItemInput[]) : [];
+    const history = normalizeHistory(body?.history);
     const suggestionsOnly = Boolean(body?.suggestionsOnly);
 
     if (!restaurantId) return json({ error: 'Missing restaurant.' }, 400);
@@ -1389,7 +1399,7 @@ Deno.serve(async (req: Request) => {
                 `${savedMenuBlock}` +
                 basketBlock,
             },
-            ...normalizeHistory(body?.history),
+            ...history,
             {
               role: 'user',
               content:
@@ -1412,7 +1422,7 @@ Deno.serve(async (req: Request) => {
                 `${savedMenuBlock}` +
                 basketBlock,
             },
-            ...normalizeHistory(body?.history),
+            ...history,
             { role: 'user', content: message },
           ],
     };
@@ -1484,8 +1494,7 @@ Deno.serve(async (req: Request) => {
     if (
       !suggestionsOnly &&
       parsed.basketDirectives.length === 0 &&
-      message &&
-      BASKET_INTENT_RE.test(message) &&
+      basketChangeRequested(message, history) &&
       (claimsSuccess || !rawReply.includes('?'))
     ) {
       const retryBody: Record<string, unknown> = {
@@ -1573,9 +1582,14 @@ Deno.serve(async (req: Request) => {
     const basketResolution = basketDirectives.length > 0
       ? resolveBasketOps(basketDirectives, menu, optionsByDish, ingredientsByDish, variantsByDish)
       : { ops: [], notes: [] };
+    const changeRequested = basketChangeRequested(message, history);
+    const safeReply =
+      changeRequested && basketResolution.ops.length === 0 && replyClaimsBasketSuccess(reply)
+        ? 'I could not change your basket because the requested basket operation was not accepted. Please try the request again.'
+        : reply;
 
     return json({
-      reply,
+      reply: safeReply,
       dishes: matched.map((d) => toCard(d, optionsByDish.get(d.id) ?? [], ingredientsByDish.get(d.id) ?? [], variantsByDish.get(d.id) ?? [], restaurantCurrency)),
       combos: matchedCombos,
       followUp: followUpText,
