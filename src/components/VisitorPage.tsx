@@ -178,7 +178,7 @@ function matchBasketLine(basket: BasketItem[], op: ChatBasketOp, servingOptionId
   });
 }
 
-function useVisibleHeight(ref: RefObject<HTMLDivElement>, active: boolean, suppressOffset: boolean) {
+function useVisibleHeight(ref: RefObject<HTMLDivElement>, active: boolean) {
   useEffect(() => {
     if (!active) return;
     const node = ref.current;
@@ -186,22 +186,29 @@ function useVisibleHeight(ref: RefObject<HTMLDivElement>, active: boolean, suppr
     if (!node || !viewport) return;
 
     let lastHeight = -1;
-    let lastTop = -1;
+    let inputFocused = false;
 
     const apply = () => {
-      // Android Chrome can scroll the layout viewport to keep a focused input
-      // visible when the keyboard opens. Fixed elements are positioned against
-      // that viewport, so include both page scroll and visual-viewport offset.
+      // iOS Safari never resizes the layout viewport for the keyboard; it pans
+      // (window-scrolls) the page instead, which drags fixed elements out of
+      // view. The shell already shrinks to the visual viewport height, so there
+      // is no content to scroll — snap the page back while the input is focused.
+      if (inputFocused && window.scrollY !== 0) window.scrollTo(0, 0);
       const height = Math.round(viewport.height);
-      const top = Math.round(window.scrollY + viewport.offsetTop);
-      if (height !== lastHeight) {
-        lastHeight = height;
-        node.style.height = `${height}px`;
+      if (height === lastHeight) return;
+      lastHeight = height;
+      node.style.height = `${height}px`;
+    };
+
+    const handleFocusIn = (event: FocusEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') && node.contains(target)) {
+        inputFocused = true;
       }
-      if (top !== lastTop) {
-        lastTop = top;
-        node.style.top = `${suppressOffset ? 0 : top}px`;
-      }
+    };
+    const handleFocusOut = (event: FocusEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && node.contains(target)) inputFocused = false;
     };
 
     apply();
@@ -209,15 +216,18 @@ function useVisibleHeight(ref: RefObject<HTMLDivElement>, active: boolean, suppr
     viewport.addEventListener('scroll', apply);
     window.addEventListener('resize', apply);
     window.addEventListener('scroll', apply, { passive: true });
+    window.addEventListener('focusin', handleFocusIn);
+    window.addEventListener('focusout', handleFocusOut);
     return () => {
       viewport.removeEventListener('resize', apply);
       viewport.removeEventListener('scroll', apply);
       window.removeEventListener('resize', apply);
       window.removeEventListener('scroll', apply);
+      window.removeEventListener('focusin', handleFocusIn);
+      window.removeEventListener('focusout', handleFocusOut);
       node.style.height = '';
-      node.style.top = '';
     };
-  }, [ref, active, suppressOffset]);
+  }, [ref, active]);
 }
 
 export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageProps) {
@@ -279,8 +289,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     (message) => message.role === 'bot' && animatedMessageIds.has(message.id) && !completedPresentationIds.has(message.id)
   );
 
-  const isIOS = typeof navigator !== 'undefined' && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
-  useVisibleHeight(shellRef, Boolean(view), showWelcome && isIOS);
+  useVisibleHeight(shellRef, Boolean(view));
 
   // ── Load portal/resource ──
   useEffect(() => {
@@ -1246,7 +1255,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
   return (
     <div
       ref={shellRef}
-      className="chat-viewport fixed inset-0 flex flex-col overflow-hidden bg-cream-100"
+      className="chat-viewport fixed inset-x-0 top-0 bottom-auto flex flex-col overflow-hidden bg-cream-100"
     >
       {backgroundUrl ? (
         <div className="pointer-events-none absolute inset-0 z-0" aria-hidden="true">

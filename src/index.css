@@ -40,11 +40,16 @@
 
 @layer utilities {
   /*
-   * Full-height shell for the visitor chat. The "vh" line is the fallback for
-   * browsers without dynamic viewport units; "dvh" then wins where supported so
-   * the composer is not pushed under a collapsing address bar.
+   * Full-height shell for the visitor chat. The shell is fixed to the viewport
+   * top; JS (useVisibleHeight) matches its height to the visual viewport so the
+   * composer sits directly above the keyboard on iOS Safari, which does not
+   * resize the layout viewport. The "vh" line is the fallback for browsers
+   * without visualViewport support; "dvh" also covers collapsing address bars.
    */
   .chat-viewport {
+    top: 0;
+    left: 0;
+    right: 0;
     height: 100vh;
     height: 100dvh;
   }
