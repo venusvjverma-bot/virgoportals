@@ -553,6 +553,9 @@ function basketInstructions(): string {
     'BASKET: clear\n' +
     "'add' puts items in the basket, 'set' changes the quantity of an item already in the basket, 'remove' takes an item out of the basket, 'clear' empties the basket. " +
     'One change per BASKET line. Only use names copied exactly from the SAVED MENU. Never use BASKET for combos — combos are chosen from their cards only. ' +
+    'The VISITOR BASKET block above is the authoritative current basket — always check it before answering questions about the basket. ' +
+    'EVERY basket change MUST have its own BASKET line in the same reply. A change without a BASKET line does not happen — never say you changed the basket unless you emitted the BASKET line for it. ' +
+    "Use 'set' only for an item already listed in the VISITOR BASKET block. If the item is not in the basket yet, use 'add' instead. " +
     'Only use size, variant, no and + options that are actually listed for that item. ' +
     "If the guest's request is ambiguous, ask a clarifying question in your reply instead of using a BASKET line. " +
     'After a BASKET line, confirm in your reply what changed.\n' +
@@ -832,6 +835,14 @@ function matchRemovableIngredient(dishId: string, label: string, ingredientsByDi
   const needle = label.trim().toLowerCase();
   return ingredients.find((i) => i.label.trim().toLowerCase() === needle) ?? null;
 }
+
+/**
+ * Heuristic for guest messages that ask for a basket change. Used only to
+ * decide whether a corrective retry is worth one extra model call — never to
+ * fabricate operations.
+ */
+const BASKET_INTENT_RE =
+  /\b(add|adds|adding|added|remove|removes|removing|removed|take\s.*out|takes\s.*out|swap|replace|change|changed|make\s+it|make\s+that|instead|another|extra|quantity|basket|order|give\s+me|can\s+i\s+get|can\s+i\s+have|i\s+want|i\s*['’]?ll\s+have|i\s+would\s+like)\b/i;
 
 /** Parses `2 x`, `2x` or a bare number out of the leading token(s). */
 function parseQuantityToken(value: string): { quantity: number | null; rest: string } {
@@ -1395,27 +1406,84 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    let payload: {
+    interface ChatPayload {
       choices?: Array<{ message?: { content?: unknown } }>;
       usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; total_tokens?: unknown };
-    } | null = null;
+    }
+
+    let payload: ChatPayload | null = null;
     try {
       payload = await aiResponse.json();
     } catch {
       return json({ error: 'The chat model returned an unreadable response.' }, 502);
     }
 
-    const raw = payload?.choices?.[0]?.message?.content;
-    const rawReply = typeof raw === 'string' ? raw.trim() : '';
+    let rawReply = typeof payload?.choices?.[0]?.message?.content === 'string'
+      ? (payload.choices[0].message.content as string).trim()
+      : '';
     if (!rawReply) {
       if (suggestionsOnly) return json({ suggestions: [] });
       return json({ error: 'The chat model returned an empty reply.' }, 502);
     }
 
-    const { reply: prose, cardsDirective, combosDirective, followUp, suggestions, headingsDirective, basketDirectives, checkoutOffer } = extractDirectives(rawReply);
+    let parsed = extractDirectives(rawReply);
 
-    const inputTokens = extractTokenCount(payload?.usage?.prompt_tokens);
-    const outputTokens = extractTokenCount(payload?.usage?.completion_tokens);
+    // Compliance net: models sometimes describe a basket change in prose while
+    // omitting the required BASKET line, which would leave the real basket
+    // untouched while the text claims success. When the guest clearly asked for
+    // a basket change and the reply has no directive and no clarifying
+    // question, retry once with an explicit corrective instruction.
+    let extraUsage: { input: number; output: number } | null = null;
+    if (
+      !suggestionsOnly &&
+      parsed.basketDirectives.length === 0 &&
+      !rawReply.includes('?') &&
+      message &&
+      BASKET_INTENT_RE.test(message)
+    ) {
+      const retryBody: Record<string, unknown> = {
+        ...requestBody,
+        messages: [
+          ...(requestBody.messages as unknown[]),
+          { role: 'assistant', content: rawReply },
+          {
+            role: 'user',
+            content:
+              'Your reply described a basket change without the required BASKET line, so the guest\u2019s basket was not changed. Answer the same guest again: emit the correct BASKET line(s) first, then a short honest confirmation. If no basket change is actually needed, say so plainly instead of inventing one.',
+          },
+        ],
+      };
+      const retryResponse = await fetch(chat.endpoint, {
+        method: 'POST',
+        headers: providerHeaders(chat.provider ?? '', chat.apiKey),
+        body: JSON.stringify(retryBody),
+      });
+      if (retryResponse.ok) {
+        try {
+          const retryPayload = await retryResponse.json();
+          const retryInput = extractTokenCount(retryPayload?.usage?.prompt_tokens);
+          const retryOutput = extractTokenCount(retryPayload?.usage?.completion_tokens);
+          if (retryInput !== null || retryOutput !== null) {
+            extraUsage = { input: retryInput ?? 0, output: retryOutput ?? 0 };
+          }
+          const retryRaw = retryPayload?.choices?.[0]?.message?.content;
+          if (typeof retryRaw === 'string' && retryRaw.trim()) {
+            const retryParsed = extractDirectives(retryRaw.trim());
+            if (retryParsed.basketDirectives.length > 0) {
+              rawReply = retryRaw.trim();
+              parsed = retryParsed;
+            }
+          }
+        } catch {
+          // Keep the original reply when the retry is unreadable.
+        }
+      }
+    }
+
+    const { reply: prose, cardsDirective, combosDirective, followUp, suggestions, headingsDirective, basketDirectives, checkoutOffer } = parsed;
+
+    const inputTokens = extractTokenCount(payload?.usage?.prompt_tokens) ?? extraUsage?.input ?? null;
+    const outputTokens = extractTokenCount(payload?.usage?.completion_tokens) ?? extraUsage?.output ?? null;
     if (inputTokens !== null && outputTokens !== null) {
       await supabase
         .from('llm_usage')
