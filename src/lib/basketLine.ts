@@ -27,3 +27,25 @@ export function groupAddOns(addOns: AddOnOption[]): { addOn: AddOnOption; count:
   }
   return [...groups.values()];
 }
+
+/**
+ * Merges an incoming line into the basket: identical lines (same dish,
+ * serving option and configuration key) have their quantities added, anything
+ * else is appended as a new line. Shared by the manual dish-card path and the
+ * chat-driven path so both apply exactly the same rules.
+ */
+export function mergeBasketLine(basket: BasketItem[], line: BasketItem): BasketItem[] {
+  const key = basketLineKey(line);
+  const existing = basket.find(
+    (item) =>
+      item.dishId === line.dishId &&
+      (item.servingOptionId ?? null) === (line.servingOptionId ?? null) &&
+      basketLineKey(item) === key
+  );
+  if (existing) {
+    return basket.map((item) =>
+      item === existing ? { ...item, quantity: item.quantity + line.quantity } : item
+    );
+  }
+  return [...basket, line];
+}

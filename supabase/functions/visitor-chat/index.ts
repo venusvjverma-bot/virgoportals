@@ -538,6 +538,33 @@ function cardInstructions(): string {
   );
 }
 
+/** Upper bound on BASKET operations accepted from a single model reply. */
+const MAX_BASKET_OPS_PER_REPLY = 12;
+const MAX_BASKET_REQUEST_CHARS = 300;
+const MAX_BASKET_NOTE_CHARS = 300;
+
+function basketInstructions(): string {
+  return (
+    'BASKET CHANGES\n' +
+    "You can change the guest's basket. Add one line per change, using the exact saved item names from the menu above:\n" +
+    'BASKET: add 2 x <exact item name> (size <exact serving label>, variant <exact variant name>, no <exact ingredient>, +<exact add-on name>, note: <short request>)\n' +
+    'BASKET: set 1 x <exact item name> (size <exact serving label>)\n' +
+    'BASKET: remove <exact item name> (size <exact serving label>)\n' +
+    'BASKET: clear\n' +
+    "'add' puts items in the basket, 'set' changes the quantity of an item already in the basket, 'remove' takes an item out of the basket, 'clear' empties the basket. " +
+    'One change per BASKET line. Only use names copied exactly from the SAVED MENU. Never use BASKET for combos — combos are chosen from their cards only. ' +
+    'Only use size, variant, no and + options that are actually listed for that item. ' +
+    "If the guest's request is ambiguous, ask a clarifying question in your reply instead of using a BASKET line. " +
+    'After a BASKET line, confirm in your reply what changed.\n' +
+    'You never take payments and never collect guest details (phone numbers, table or room numbers, addresses). ' +
+    'Orders are placed on the checkout page, not in the chat. If a guest asks to pay, direct them there.\n\n' +
+    'CHECKOUT OFFER\n' +
+    'When the guest says they are ready to order, wants to pay, or wants to finish their order, add one final line:\n' +
+    'CHECKOUT: yes\n' +
+    'Only add it when the guest wants to move on to checkout. Omit it otherwise.'
+  );
+}
+
 function suggestionsInstructions(): string {
   return (
     'SUGGESTION BUBBLES ONLY\n' +
@@ -590,6 +617,8 @@ function extractDirectives(text: string): {
   followUp: string | null;
   suggestions: string[];
   headingsDirective: string | null;
+  basketDirectives: string[];
+  checkoutOffer: boolean;
 } {
   const kept: string[] = [];
   let cardsDirective: string | null = null;
@@ -597,12 +626,16 @@ function extractDirectives(text: string): {
   let suggestionsDirective: string | null = null;
   let combosDirective: string | null = null;
   let headingsDirective: string | null = null;
+  let checkoutDirective: string | null = null;
+  const basketDirectives: string[] = [];
   for (const line of text.split('\n')) {
     const cardMatch = line.match(/^\s*(?:\*\*)?CARDS(?:\*\*)?\s*:\s*(.*)$/i);
     const followMatch = line.match(/^\s*(?:\*\*)?FOLLOWUP(?:\*\*)?\s*:\s*(.*)$/i);
     const suggestMatch = line.match(/^\s*(?:\*\*)?SUGGESTIONS(?:\*\*)?\s*:\s*(.*)$/i);
     const comboMatch = line.match(/^\s*(?:\*\*)?COMBOS(?:\*\*)?\s*:\s*(.*)$/i);
     const headingMatch = line.match(/^\s*(?:\*\*)?HEADINGS(?:\*\*)?\s*:\s*(.*)$/i);
+    const basketMatch = line.match(/^\s*(?:\*\*)?BASKET(?:\*\*)?\s*:\s*(.*)$/i);
+    const checkoutMatch = line.match(/^\s*(?:\*\*)?CHECKOUT(?:\*\*)?\s*:\s*(.*)$/i);
     if (cardMatch) {
       cardsDirective = cardMatch[1].replace(/\*\*/g, '').trim();
     } else if (comboMatch) {
@@ -613,6 +646,11 @@ function extractDirectives(text: string): {
       followUp = followMatch[1].replace(/\*\*/g, '').trim();
     } else if (suggestMatch) {
       suggestionsDirective = suggestMatch[1].replace(/\*\*/g, '').trim();
+    } else if (basketMatch) {
+      const value = basketMatch[1].replace(/\*\*/g, '').trim();
+      if (value && !/^none$/i.test(value)) basketDirectives.push(value);
+    } else if (checkoutMatch) {
+      checkoutDirective = checkoutMatch[1].replace(/\*\*/g, '').trim();
     } else {
       kept.push(line);
     }
@@ -624,6 +662,8 @@ function extractDirectives(text: string): {
     followUp,
     suggestions: parseSuggestions(suggestionsDirective),
     headingsDirective,
+    basketDirectives: basketDirectives.slice(0, MAX_BASKET_OPS_PER_REPLY),
+    checkoutOffer: checkoutDirective !== null && !/^(none|no|-)$/i.test(checkoutDirective),
   };
 }
 
@@ -708,6 +748,266 @@ function resolveDirective(directive: string, menu: DishRow[], sectionFilter: str
     if (loose && !picked.includes(loose)) picked.push(loose);
   }
   return picked.slice(0, MAX_CARDS);
+}
+
+/**
+ * A basket operation proposed by the model, after server-side validation.
+ * `quantity === null` on a remove means "all lines matching the dish name".
+ * `note` is a short guest-facing explanation produced by the resolver when an
+ * operation could not be applied (ambiguity, missing size, unknown item).
+ */
+export interface BasketOp {
+  action: 'add' | 'set' | 'remove' | 'clear';
+  dishId?: string;
+  dishName?: string;
+  quantity?: number;
+  /** Canonical unit price (serving option price, or the dish price) from the DB. */
+  price?: string;
+  servingOptionId?: string | null;
+  servingLabel?: string | null;
+  variantId?: string | null;
+  variantName?: string | null;
+  variantAdditionalPrice?: string | null;
+  addOns?: { id: string; name: string; price: string }[];
+  removedIngredientIds?: string[];
+  removedIngredientLabels?: string[];
+  additionalRequest?: string | null;
+  note?: string;
+}
+
+const BASKET_MAX_QUANTITY = 99;
+const BASKET_MAX_ADDONS_PER_ITEM = 10;
+const BASKET_MAX_NOTE_WORDS = 40;
+
+interface BasketContextItem {
+  name?: string;
+  quantity?: number;
+  servingLabel?: string | null;
+  variantName?: string | null;
+}
+
+function clampBasketQuantity(value: number): number {
+  return Math.max(1, Math.min(BASKET_MAX_QUANTITY, value));
+}
+
+/** Finds menu rows whose saved name matches the model's item text. */
+function matchMenuDishes(menu: DishRow[], wanted: string): DishRow[] {
+  const needle = wanted.trim().toLowerCase();
+  if (!needle) return [];
+  const exact = menu.filter((dish) => dish.name.trim().toLowerCase() === needle);
+  if (exact.length > 0) return exact;
+  return menu.filter((dish) => {
+    const name = dish.name.trim().toLowerCase();
+    return name.length > 2 && (name.includes(needle) || needle.includes(name));
+  });
+}
+
+/** Resolves a serving-size label against a dish's active options. */
+function matchServingOption(
+  dishId: string,
+  label: string | undefined,
+  optionsByDish: Map<string, ServingOptionRow[]>
+): ServingOptionRow | null {
+  const options = (optionsByDish.get(dishId) ?? []).filter((o) => o.is_active);
+  if (!label) return null;
+  const needle = label.trim().toLowerCase();
+  if (!needle) return null;
+  return options.find((o) => o.label.trim().toLowerCase() === needle)
+    ?? options.find((o) => {
+      const name = o.label.trim().toLowerCase();
+      return name.length > 2 && (name.includes(needle) || needle.includes(name));
+    }) ?? null;
+}
+
+function matchVariant(dishId: string, name: string | undefined, variantsByDish: Map<string, VariantRow[]>): VariantRow | null {
+  const variants = (variantsByDish.get(dishId) ?? []).filter((v) => v.is_active);
+  if (!name) return null;
+  const needle = name.trim().toLowerCase();
+  if (!needle) return null;
+  return variants.find((v) => v.name.trim().toLowerCase() === needle) ?? null;
+}
+
+function matchRemovableIngredient(dishId: string, label: string, ingredientsByDish: Map<string, RemovableIngredientRow[]>): RemovableIngredientRow | null {
+  const ingredients = (ingredientsByDish.get(dishId) ?? []).filter((i) => i.is_active);
+  const needle = label.trim().toLowerCase();
+  return ingredients.find((i) => i.label.trim().toLowerCase() === needle) ?? null;
+}
+
+/** Parses `2 x`, `2x` or a bare number out of the leading token(s). */
+function parseQuantityToken(value: string): { quantity: number | null; rest: string } {
+  const match = value.match(/^(\d+)\s*(?:x|×|pcs|pieces?)?\s+(.+)$/i);
+  if (!match) return { quantity: null, rest: value };
+  const quantity = Number(match[1]);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > BASKET_MAX_QUANTITY) {
+    return { quantity: null, rest: value };
+  }
+  return { quantity, rest: match[2].trim() };
+}
+
+function parseParenthetical(text: string): { base: string; inside: string | null } {
+  const match = text.match(/^(.*?)\s*\(([^)]*)\)\s*$/);
+  if (!match) return { base: text.trim(), inside: null };
+  return { base: match[1].trim(), inside: match[2].trim() };
+}
+
+/**
+ * Turns the model's BASKET lines into validated basket operations.
+ * Everything is checked against this restaurant's own saved rows before an
+ * operation is returned: an unknown, unavailable or ambiguous item name never
+ * becomes an operation — it becomes a clarification note. The operation is
+ * still applied to the guest's browser basket by the frontend, which owns the
+ * basket; nothing here mutates stored data.
+ */
+export function resolveBasketOps(
+  directives: string[],
+  menu: DishRow[],
+  optionsByDish: Map<string, ServingOptionRow[]>,
+  ingredientsByDish: Map<string, RemovableIngredientRow[]>,
+  variantsByDish: Map<string, VariantRow[]>
+): { ops: BasketOp[]; notes: string[] } {
+  const ops: BasketOp[] = [];
+  const notes: string[] = [];
+
+  for (const rawDirective of directives) {
+    const directive = rawDirective.slice(0, MAX_BASKET_REQUEST_CHARS).trim();
+    if (!directive) continue;
+
+    if (/^clear$/i.test(directive)) {
+      ops.push({ action: 'clear' });
+      continue;
+    }
+
+    let action: BasketOp['action'];
+    let rest: string;
+    if (/^add\s+/i.test(directive)) {
+      action = 'add';
+      rest = directive.replace(/^add\s+/i, '');
+    } else if (/^set\s+/i.test(directive)) {
+      action = 'set';
+      rest = directive.replace(/^set\s+/i, '');
+    } else if (/^remove\s+/i.test(directive)) {
+      action = 'remove';
+      rest = directive.replace(/^remove\s+/i, '');
+    } else {
+      continue;
+    }
+
+    let quantity: number | null = null;
+    if (action === 'add' || action === 'set') {
+      const parsed = parseQuantityToken(rest);
+      quantity = parsed.quantity;
+      rest = parsed.rest;
+    }
+
+    const { base, inside } = parseParenthetical(rest);
+    const detailParts = inside ? inside.split(';').map((part) => part.trim()) : [];
+    const detail = (label: string): string | null => {
+      const found = detailParts.find((part) => part.toLowerCase().startsWith(label));
+      if (!found) return null;
+      const value = found.slice(label.length).replace(/^\s*:\s*/, '').trim();
+      return value || null;
+    };
+
+    const sizeLabel = detail('size');
+    const variantLabel = detail('variant');
+    const noteText = detail('note');
+    const addOnNames = (detail('+') ? detail('+')!.split(',').map((s) => s.trim()).filter(Boolean) : []).slice(0, BASKET_MAX_ADDONS_PER_ITEM);
+    const noParts = (detail('no') ? detail('no')!.split(',').map((s) => s.trim()).filter(Boolean) : []);
+
+    // Ambiguity check: exact matches win, otherwise any containment overlap is
+    // resolved to a clarification rather than a guess.
+    const exactMatches = menu.filter((dish) => dish.name.trim().toLowerCase() === base.toLowerCase());
+    const candidates = exactMatches.length > 0 ? exactMatches : matchMenuDishes(menu, base);
+    if (candidates.length === 0) {
+      notes.push(`I could not find "${base}" on the menu.`);
+      continue;
+    }
+    if (candidates.length > 1) {
+      const names = candidates.map((d) => d.name).slice(0, 3).join(', ');
+      notes.push(`There are several items matching "${base}" (${names}). Which one would you like?`);
+      continue;
+    }
+    const dish = candidates[0];
+    if (dish.available === false) {
+      notes.push(`"${dish.name}" is currently unavailable.`);
+      continue;
+    }
+
+    if (action === 'remove') {
+      ops.push({ action: 'remove', dishId: dish.id, dishName: dish.name, servingLabel: sizeLabel ?? null });
+      continue;
+    }
+
+    const serving = matchServingOption(dish.id, sizeLabel, optionsByDish);
+    if (sizeLabel && !serving) {
+      notes.push(`"${dish.name}" does not have a "${sizeLabel}" size. Available sizes: ${(optionsByDish.get(dish.id) ?? []).filter((o) => o.is_active).map((o) => o.label).join(', ') || 'none'}.`);
+      continue;
+    }
+    const variant = matchVariant(dish.id, variantLabel, variantsByDish);
+    if (variantLabel && !variant) {
+      notes.push(`"${dish.name}" does not have a "${variantLabel}" option. Available options: ${(variantsByDish.get(dish.id) ?? []).filter((v) => v.is_active).map((v) => v.name).join(', ') || 'none'}.`);
+      continue;
+    }
+
+    const removedIngredients: RemovableIngredientRow[] = [];
+    for (const label of noParts) {
+      const ingredient = matchRemovableIngredient(dish.id, label, ingredientsByDish);
+      if (!ingredient) {
+        notes.push(`"${dish.name}" does not have a removable ingredient "${label}".`);
+        break;
+      }
+      removedIngredients.push(ingredient);
+    }
+    if (removedIngredients.length !== noParts.length) continue;
+
+    const addOnRows: DishRow[] = [];
+    for (const name of addOnNames) {
+      const addOn = menu.find(
+        (row) =>
+          (row.section ?? '').toLowerCase() === 'add_on' &&
+          row.name.trim().toLowerCase() === name.trim().toLowerCase()
+      );
+      if (!addOn) {
+        notes.push(`There is no add-on called "${name}".`);
+        break;
+      }
+      addOnRows.push(addOn);
+    }
+    if (addOnRows.length !== addOnNames.length) continue;
+
+    if (action === 'set') {
+      ops.push({
+        action: 'set',
+        dishId: dish.id,
+        dishName: dish.name,
+        quantity: quantity ?? 1,
+        servingOptionId: serving?.id ?? null,
+        servingLabel: serving?.label ?? null,
+        note: noteText ? noteText.slice(0, MAX_BASKET_NOTE_CHARS) : undefined,
+      });
+      continue;
+    }
+
+    ops.push({
+      action: 'add',
+      dishId: dish.id,
+      dishName: dish.name,
+      quantity: quantity ?? 1,
+      price: serving?.price ?? dish.price,
+      section: dish.section ?? 'food',
+      servingOptionId: serving?.id ?? null,
+      servingLabel: serving?.label ?? null,
+      variantId: variant?.id ?? null,
+      variantName: variant?.name ?? null,
+      variantAdditionalPrice: variant?.additional_price ?? null,
+      addOns: addOnRows.map((a) => ({ id: a.id, name: a.name, price: a.price })),
+      removedIngredientIds: removedIngredients.map((i) => i.id),
+      removedIngredientLabels: removedIngredients.map((i) => i.label),
+      additionalRequest: noteText ? noteText.slice(0, MAX_BASKET_NOTE_CHARS) : null,
+    });
+  }
+
+  return { ops: ops.slice(0, MAX_BASKET_OPS_PER_REPLY), notes: notes.slice(0, MAX_BASKET_OPS_PER_REPLY).map((note) => note.slice(0, MAX_BASKET_NOTE_CHARS)) };
 }
 
 /**
@@ -1037,11 +1337,14 @@ Deno.serve(async (req: Request) => {
             {
               role: 'system',
               content:
-                `${timeBlock}${resourceBlock}${systemPrompt}\n\nYou may only use the menu below. Never take orders or payments. ` +
+                `${timeBlock}${resourceBlock}${systemPrompt}\n\nYou may only use the menu below. ` +
+                `You can change the guest's basket with the BASKET lines below, but never take payments ` +
+                `and never collect guest or payment details. ` +
                 `If a guest asks for something not on the menu, say so politely. ` +
                 `The menu lists food, drinks and add-ons; each item is labelled with its type, so ` +
                 `answer drink questions from the same list.\n\n` +
                 `${cardInstructions()}\n\n` +
+                `${basketInstructions()}\n\n` +
                 `${langInstruction}\n\n` +
                 `${savedMenuBlock}` +
                 basketBlock,
@@ -1100,7 +1403,7 @@ Deno.serve(async (req: Request) => {
       return json({ error: 'The chat model returned an empty reply.' }, 502);
     }
 
-    const { reply: prose, cardsDirective, combosDirective, followUp, suggestions, headingsDirective } = extractDirectives(rawReply);
+    const { reply: prose, cardsDirective, combosDirective, followUp, suggestions, headingsDirective, basketDirectives, checkoutOffer } = extractDirectives(rawReply);
 
     const inputTokens = extractTokenCount(payload?.usage?.prompt_tokens);
     const outputTokens = extractTokenCount(payload?.usage?.completion_tokens);
@@ -1143,7 +1446,20 @@ Deno.serve(async (req: Request) => {
 
     await supabase.from('usage_events').insert({ restaurant_id: restaurantId, kind: 'message' });
 
-    return json({ reply, dishes: matched.map((d) => toCard(d, optionsByDish.get(d.id) ?? [], ingredientsByDish.get(d.id) ?? [], variantsByDish.get(d.id) ?? [], restaurantCurrency)), combos: matchedCombos, followUp: followUpText, suggestions, sectionHeadings: parseSectionHeadings(headingsDirective) });
+    const basketResolution = basketDirectives.length > 0
+      ? resolveBasketOps(basketDirectives, menu, optionsByDish, ingredientsByDish, variantsByDish)
+      : { ops: [], notes: [] };
+
+    return json({
+      reply,
+      dishes: matched.map((d) => toCard(d, optionsByDish.get(d.id) ?? [], ingredientsByDish.get(d.id) ?? [], variantsByDish.get(d.id) ?? [], restaurantCurrency)),
+      combos: matchedCombos,
+      followUp: followUpText,
+      suggestions,
+      sectionHeadings: parseSectionHeadings(headingsDirective),
+      basketOps: { ops: basketResolution.ops, notes: basketResolution.notes },
+      checkoutOffer,
+    });
   } catch (error) {
     return json(
       { error: error instanceof Error ? error.message : 'The assistant failed to reply.' },

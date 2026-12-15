@@ -14,7 +14,7 @@ import { CheckoutView, type ConfirmedOrder } from '@/components/visitor/Checkout
 import { OrderConfirmation } from '@/components/visitor/OrderConfirmation';
 import { clearReturnContext } from '@/lib/paymentReturn';
 import { verifyOnlinePayment } from '@/lib/orders';
-import { basketLineKey, unitPriceWithExtras } from '@/lib/basketLine';
+import { basketLineKey, mergeBasketLine, unitPriceWithExtras } from '@/lib/basketLine';
 import { departmentAvailability, nextOpeningLabel } from '@/lib/departmentAvailability';
 import { callFunction } from '@/lib/functions';
 import { getPublicPortal, getPublicResource, getPublicDishImages, listPublicAddOns, listServingOptionsByDish, type PublicPortal } from '@/lib/portal';
@@ -27,6 +27,9 @@ import {
   saveBasket,
   loadConfirmedOrder,
   saveConfirmedOrder,
+  loadCheckoutOffer,
+  saveCheckoutOffer,
+  clearCheckoutOffer,
   scopeKey,
 } from '@/lib/visitorStorage';
 import { createOrder } from '@/lib/orders';
@@ -49,6 +52,30 @@ interface ChatMessage {
   dishes: Dish[];
   combos?: VisitorCombo[];
   sectionHeadings?: Record<string, string> | null;
+}
+
+interface ChatBasketOp {
+  action: 'add' | 'set' | 'remove' | 'clear';
+  dishId?: string;
+  dishName?: string;
+  quantity?: number;
+  price?: string;
+  section?: string | null;
+  servingOptionId?: string | null;
+  servingLabel?: string | null;
+  variantId?: string | null;
+  variantName?: string | null;
+  variantAdditionalPrice?: string | null;
+  addOns?: { id: string; name: string; price: string }[];
+  removedIngredientIds?: string[];
+  removedIngredientLabels?: string[];
+  additionalRequest?: string | null;
+  note?: string;
+}
+
+interface ChatBasketOpsResult {
+  ops: ChatBasketOp[];
+  notes: string[];
 }
 
 interface LoadedView {
@@ -89,6 +116,33 @@ function toHistory(messages: ChatMessage[]): { role: 'user' | 'assistant'; conte
       role: message.role === 'visitor' ? ('user' as const) : ('assistant' as const),
       content: message.text,
     }));
+}
+
+function serializeBasketForChat(basket: BasketItem[]) {
+  return basket.map((item) => ({
+    dishId: item.dishId,
+    name: item.name,
+    price: item.price,
+    quantity: item.quantity,
+    servingOptionId: item.servingOptionId ?? null,
+    servingLabel: item.servingLabel ?? null,
+    variantName: item.variantName ?? null,
+    variantAdditionalPrice: item.variantAdditionalPrice ?? null,
+    addOns: (item.addOns ?? []).map((addOn) => ({
+      name: addOn.name,
+      price: addOn.price,
+    })),
+    removedIngredientLabels: item.removedIngredientLabels ?? [],
+    additionalRequest: item.additionalRequest ?? null,
+    comboSelections: (item.comboSelections ?? []).map((selection) => ({
+      groupId: selection.groupId,
+      dishId: selection.dishId,
+      dishName: selection.dishName,
+      servingOptionId: selection.servingOptionId,
+      servingLabel: selection.servingLabel,
+      upgradeMinor: selection.upgradeMinor,
+    })),
+  }));
 }
 
 function useVisibleHeight(ref: RefObject<HTMLDivElement>, active: boolean, suppressOffset: boolean) {
@@ -168,6 +222,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
   const [animatedMessageIds, setAnimatedMessageIds] = useState<Set<string>>(() => new Set());
   const [presentationDependencies, setPresentationDependencies] = useState<Record<string, string>>({});
   const [completedPresentationIds, setCompletedPresentationIds] = useState<Set<string>>(() => new Set());
+  const [checkoutOffer, setCheckoutOffer] = useState(false);
   const handlePresentationComplete = useCallback((id: string) => {
     setCompletedPresentationIds((previous) => {
       if (previous.has(id)) return previous;
@@ -248,6 +303,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
           if (savedBasket && savedBasket.length > 0) {
             setBasket(savedBasket);
           }
+          setCheckoutOffer(loadCheckoutOffer(scope));
 
           // Fetch dish images for the welcome screen background (department/event only)
           if (loaded.resourceId && loaded.resourceType && (loaded.resourceType === 'department' || loaded.resourceType === 'event')) {
@@ -314,6 +370,13 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     if (!scopeRef.current || messages.length === 0) return;
     saveChatHistory(scopeRef.current, messages);
   }, [messages]);
+
+  // ── Persist the assistant's checkout offer flag ──
+  useEffect(() => {
+    if (!scopeRef.current) return;
+    if (checkoutOffer) saveCheckoutOffer(scopeRef.current);
+    else clearCheckoutOffer(scopeRef.current);
+  }, [checkoutOffer]);
 
   // ── Persist basket ──
   useEffect(() => {
@@ -508,28 +571,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
         message: 'Please greet me.',
         history: [],
         language: lang,
-        basket: basket.map((item) => ({
-          name: item.name,
-          price: item.price,
-          quantity: item.quantity,
-          servingLabel: item.servingLabel ?? null,
-          variantName: item.variantName ?? null,
-          variantAdditionalPrice: item.variantAdditionalPrice ?? null,
-          addOns: (item.addOns ?? []).map((addOn) => ({
-            name: addOn.name,
-            price: addOn.price,
-          })),
-          removedIngredientLabels: item.removedIngredientLabels ?? [],
-          additionalRequest: item.additionalRequest ?? null,
-          comboSelections: (item.comboSelections ?? []).map((selection) => ({
-            groupId: selection.groupId,
-            dishId: selection.dishId,
-            dishName: selection.dishName,
-            servingOptionId: selection.servingOptionId,
-            servingLabel: selection.servingLabel,
-            upgradeMinor: selection.upgradeMinor,
-          })),
-        })),
+        basket: serializeBasketForChat(basket),
       });
       const botMessage: ChatMessage = {
         id: crypto.randomUUID(),
@@ -591,36 +633,17 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     setMessages(transcriptRef.current);
     setSending(true);
     try {
-      const result = await callFunction<{ reply: string; dishes: Dish[]; combos?: VisitorCombo[]; followUp: string; suggestions?: string[]; sectionHeadings?: Record<string, string> | null }>('visitor-chat', {
+      const result = await callFunction<{ reply: string; dishes: Dish[]; combos?: VisitorCombo[]; followUp: string; suggestions?: string[]; sectionHeadings?: Record<string, string> | null; basketOps?: ChatBasketOpsResult; checkoutOffer?: boolean }>('visitor-chat', {
         restaurantId: view.restaurantId,
         resourceId: view.resourceId,
         resourceType: view.resourceType,
         message: text,
         history,
         language,
-        basket: basket.map((item) => ({
-          name: item.name,
-          price: item.price,
-          quantity: item.quantity,
-          servingLabel: item.servingLabel ?? null,
-          variantName: item.variantName ?? null,
-          variantAdditionalPrice: item.variantAdditionalPrice ?? null,
-          addOns: (item.addOns ?? []).map((addOn) => ({
-            name: addOn.name,
-            price: addOn.price,
-          })),
-          removedIngredientLabels: item.removedIngredientLabels ?? [],
-          additionalRequest: item.additionalRequest ?? null,
-          comboSelections: (item.comboSelections ?? []).map((selection) => ({
-            groupId: selection.groupId,
-            dishId: selection.dishId,
-            dishName: selection.dishName,
-            servingOptionId: selection.servingOptionId,
-            servingLabel: selection.servingLabel,
-            upgradeMinor: selection.upgradeMinor,
-          })),
-        })),
+        basket: serializeBasketForChat(basket),
       });
+      const opNotes = applyChatOps(result.basketOps ?? { ops: [], notes: [] });
+      setCheckoutOffer(result.checkoutOffer === true);
       const botMessage: ChatMessage = {
         id: crypto.randomUUID(),
         role: 'bot',
@@ -649,6 +672,9 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
       }
       transcriptRef.current = newMessages;
       setMessages(newMessages);
+      if (opNotes.length > 0) {
+        appendBotNote(opNotes.map((note) => `- ${note}`).join('\n'));
+      }
       setSuggestions(Array.isArray(result.suggestions) ? result.suggestions.slice(0, 2) : []);
     } catch (err) {
       transcriptRef.current = transcriptRef.current.filter((item) => item.id !== visitorMessage.id);
@@ -677,7 +703,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     setAnimatedMessageIds(new Set());
     setPresentationDependencies({});
     setCompletedPresentationIds(new Set());
-    setChatRestored(false);
+    setCheckoutOffer(false);
     if (scopeRef.current) clearChatHistory(scopeRef.current);
     // Language is NOT persisted — selector shows again
     setLanguage(null);
@@ -954,8 +980,101 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, view]);
 
-  const basketCount = basket.reduce((sum, item) => sum + item.quantity, 0);
+  function applyChatOps(result: ChatBasketOpsResult): string[] {
+    const ops = result.ops ?? [];
+    const notes = result.notes ?? [];
+    if (ops.length === 0 && notes.length === 0) return [];
+    const failures: string[] = [];
+    let opCount = 0;
+    setBasket((prev) => {
+      let next = prev;
+      let changed = false;
+      for (const op of ops) {
+        if (op.action === 'clear') {
+          // Combos are manual-only: chat can never remove them, even on clear.
+          const remaining = next.filter((item) => item.comboId);
+          if (remaining.length !== next.length) changed = true;
+          next = remaining;
+          opCount += 1;
+          continue;
+        }
+        if (!op.dishId) continue;
+        if (op.action === 'add' && op.dishName) {
+          // The backend resolves names against the scoped menu and returns
+          // canonical IDs and prices, so the chat path never guesses and never
+          // depends on a card being present. Only a real menu row can arrive here.
+          const addOns: AddOnOption[] = (op.addOns ?? []).map((a) => ({
+            id: a.id,
+            name: a.name,
+            price: a.price,
+            imageUrl: null,
+            category: '',
+          }));
+          next = mergeBasketLine(next, {
+            dishId: op.dishId,
+            name: op.dishName,
+            price: unitPriceWithExtras(op.price ?? '0', op.variantAdditionalPrice, addOns),
+            imageUrl: null,
+            section: op.section ?? 'food',
+            quantity: Math.max(1, Math.min(99, op.quantity ?? 1)),
+            servingOptionId: op.servingOptionId ?? null,
+            servingLabel: op.servingLabel ?? null,
+            removedIngredientIds: op.removedIngredientIds ?? [],
+            removedIngredientLabels: op.removedIngredientLabels ?? [],
+            additionalRequest: op.additionalRequest ?? '',
+            variantId: op.variantId ?? undefined,
+            variantName: op.variantName ?? undefined,
+            variantAdditionalPrice: op.variantAdditionalPrice ?? undefined,
+            addOns,
+          });
+          changed = true;
+          opCount += 1;
+          continue;
+        }
+        if (op.action === 'set') {
+          const candidates = next.filter((item) => item.dishId === op.dishId && !item.comboId);
+          const target = op.servingOptionId
+            ? candidates.find((item) => item.servingOptionId === op.servingOptionId) ?? candidates[0]
+            : candidates[0];
+          if (!target) {
+            failures.push(`"${op.dishName ?? 'That item'}" is not in your basket, so I could not change its quantity.`);
+            continue;
+          }
+          const quantity = Math.max(1, Math.min(99, op.quantity ?? 1));
+          next = next.map((item) => (item === target ? { ...item, quantity } : item));
+          changed = true;
+          opCount += 1;
+          continue;
+        }
+        if (op.action === 'remove') {
+          const remaining = next.filter(
+            (item) =>
+              !(item.dishId === op.dishId && !item.comboId && (!op.servingLabel || item.servingLabel === op.servingLabel))
+          );
+          if (remaining.length !== next.length) changed = true;
+          next = remaining;
+          opCount += 1;
+          continue;
+        }
+      }
+      return changed ? next : prev;
+    });
+    if (opCount > 0) setBasketBadge(true);
+    return [...failures, ...notes].filter(Boolean);
+  }
 
+  function appendBotNote(text: string) {
+    const noteMessage: ChatMessage = {
+      id: crypto.randomUUID(),
+      role: 'bot',
+      text,
+      dishes: [],
+    };
+    transcriptRef.current = [...transcriptRef.current, noteMessage];
+    setMessages(transcriptRef.current);
+  }
+
+  const basketCount = basket.reduce((sum, item) => sum + item.quantity, 0);
   // ── Checkout availability (manual status first, then schedule) ──
   // Recomputed every minute so checkout reopens automatically at the next
   // opening time without a page refresh.
@@ -1135,9 +1254,15 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
               <Loader2 className="h-4 w-4 animate-spin" />
             </div>
           ) : null}
-          {messages.map((message) => {
+          {messages.map((message, index) => {
             const dependencyId = presentationDependencies[message.id];
             if (dependencyId && !completedPresentationIds.has(dependencyId)) return null;
+            const isLastBot =
+              message.role === 'bot' &&
+              index === messages.length - 1 &&
+              !sending &&
+              checkoutOffer &&
+              basketCount > 0;
             return (
               <MessageBubble
                 key={message.id}
@@ -1147,6 +1272,8 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
                 onOpenCombo={setSelectedCombo}
                 animateText={animatedMessageIds.has(message.id)}
                 onPresentationComplete={handlePresentationComplete}
+                showCheckoutButton={isLastBot}
+                onGoToCheckout={() => setOverlay('checkout')}
               />
             );
           })}
@@ -1425,6 +1552,8 @@ function MessageBubble({
   onOpenCombo,
   animateText,
   onPresentationComplete,
+  showCheckoutButton,
+  onGoToCheckout,
 }: {
   message: ChatMessage;
   currency: string;
@@ -1432,6 +1561,8 @@ function MessageBubble({
   onOpenCombo: (combo: VisitorCombo) => void;
   animateText: boolean;
   onPresentationComplete: (id: string) => void;
+  showCheckoutButton?: boolean;
+  onGoToCheckout?: () => void;
 }) {
   const isVisitor = message.role === 'visitor';
   const [displayedText, setDisplayedText] = useState(animateText ? '' : message.text);
@@ -1626,6 +1757,17 @@ function MessageBubble({
               </div>
             ) : null}
           </div>
+        ) : null}
+        {showCheckoutButton && onGoToCheckout ? (
+          <button
+            type="button"
+            onClick={onGoToCheckout}
+            className="flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold shadow-soft transition-all duration-200 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-olive-500 active:scale-[0.98]"
+            style={{ backgroundColor: '#EB7C10', color: '#FFFFFF' }}
+          >
+            <ShoppingBasket className="h-4 w-4" />
+            Go to checkout
+          </button>
         ) : null}
       </div>
     </div>

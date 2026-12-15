@@ -57,6 +57,10 @@ function orderKey(scope: string): string {
   return `${scope}:order`;
 }
 
+function checkoutOfferKey(scope: string): string {
+  return `${scope}:checkout_offer`;
+}
+
 function safeParse<T>(raw: string | null): T | null {
   if (!raw) return null;
   try {
@@ -125,6 +129,23 @@ export function saveConfirmedOrder(scope: string, ref: ConfirmedOrderRef): void 
   } catch {
     // Ignore quota errors
   }
+}
+
+/** One-shot flag from the last assistant reply offering the checkout page. */
+export function loadCheckoutOffer(scope: string): boolean {
+  return localStorage.getItem(checkoutOfferKey(scope)) === '1';
+}
+
+export function saveCheckoutOffer(scope: string): void {
+  try {
+    localStorage.setItem(checkoutOfferKey(scope), '1');
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function clearCheckoutOffer(scope: string): void {
+  localStorage.removeItem(checkoutOfferKey(scope));
 }
 
 export { scopeKey };
