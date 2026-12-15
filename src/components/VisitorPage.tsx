@@ -1247,7 +1247,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
   return (
     <div
       ref={shellRef}
-      className="chat-viewport relative flex flex-col overflow-hidden bg-cream-100"
+      className="chat-viewport fixed inset-0 flex flex-col overflow-hidden bg-cream-100"
     >
       {backgroundUrl ? (
         <div className="pointer-events-none absolute inset-0 z-0" aria-hidden="true">
