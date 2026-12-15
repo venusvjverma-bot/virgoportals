@@ -186,24 +186,21 @@ function useVisibleHeight(ref: RefObject<HTMLDivElement>, active: boolean, suppr
     if (!node || !viewport) return;
 
     let lastHeight = -1;
-    let lastOffset = -1;
+    let lastTop = -1;
 
     const apply = () => {
-      // Use the visual viewport as the source of truth: on Android Chrome the
-      // layout viewport can retain its pre-keyboard height while the keyboard
-      // reduces the visible area, so Math.min() can incorrectly shrink the shell.
+      // Android Chrome can scroll the layout viewport to keep a focused input
+      // visible when the keyboard opens. Fixed elements are positioned against
+      // that viewport, so include both page scroll and visual-viewport offset.
       const height = Math.round(viewport.height);
-      // When the keyboard opens or the visual viewport pans (zoom), its top edge
-      // moves down relative to the layout viewport. Shift the shell down by the
-      // same amount so its top edge — and the header — stay on screen.
-      const offset = Math.round(viewport.offsetTop);
+      const top = Math.round(window.scrollY + viewport.offsetTop);
       if (height !== lastHeight) {
         lastHeight = height;
         node.style.height = `${height}px`;
       }
-      if (offset !== lastOffset) {
-        lastOffset = offset;
-        node.style.transform = !suppressOffset && offset > 0 ? `translateY(${offset}px)` : '';
+      if (top !== lastTop) {
+        lastTop = top;
+        node.style.top = `${suppressOffset ? 0 : top}px`;
       }
     };
 
@@ -211,12 +208,14 @@ function useVisibleHeight(ref: RefObject<HTMLDivElement>, active: boolean, suppr
     viewport.addEventListener('resize', apply);
     viewport.addEventListener('scroll', apply);
     window.addEventListener('resize', apply);
+    window.addEventListener('scroll', apply, { passive: true });
     return () => {
       viewport.removeEventListener('resize', apply);
       viewport.removeEventListener('scroll', apply);
       window.removeEventListener('resize', apply);
+      window.removeEventListener('scroll', apply);
       node.style.height = '';
-      node.style.transform = '';
+      node.style.top = '';
     };
   }, [ref, active, suppressOffset]);
 }
