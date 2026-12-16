@@ -1197,10 +1197,14 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
           imageUrl: null,
           category: '',
         }));
+        // A size-only op leaves the variant unspecified (null): the line keeps
+        // its variant below, so the recompute must keep that variant's
+        // surcharge too — otherwise the kept variant silently loses its +x.
+        const effectiveSurcharge = op.variantAdditionalPrice ?? target.variantAdditionalPrice;
         const updated: BasketItem = {
           ...target,
           quantity,
-          price: unitPriceWithExtras(op.price ?? target.price, op.variantAdditionalPrice, addOnOptions),
+          price: unitPriceWithExtras(op.price ?? target.price, effectiveSurcharge, addOnOptions),
           servingOptionId: op.servingOptionId ?? target.servingOptionId,
           servingLabel: op.servingLabel ?? target.servingLabel,
           variantId: op.variantId ?? target.variantId,

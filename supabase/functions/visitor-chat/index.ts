@@ -1225,39 +1225,58 @@ export function resolveNaturalBasketUpdate(
   basketItems: BasketItemInput[],
   menu: DishRow[],
   optionsByDish: Map<string, ServingOptionRow[]>,
-  variantsByDish: Map<string, VariantRow[]>
+  variantsByDish: Map<string, VariantRow[]>,
+  history: HistoryMessage[] = []
 ): { ops: BasketOp[]; notes: string[] } {
   const updateMatch = message.match(
     /\b(?:update|updated|change|changed|modify|modified|edit|edited|adjust|make)\b([\s\S]*?)\b(?:to|into|with)\b([\s\S]+)$/i
   );
   if (!updateMatch) return { ops: [], notes: [] };
 
-  const subject = updateMatch[1]
+  // Follow-up requests drop the dish name: "change it to 250 ml", "change the
+  // size to 250 ml". An empty or pronoun/size-only subject means "the item we
+  // were just talking about" — resolve it from the basket, not from a name.
+  let subject = updateMatch[1]
     .replace(/^(?:the\s+)?(?:size|serving\s+size|variant|option)\s+(?:of|for)\s+/i, '')
     .replace(/^(?:my|the|this|that)\s+/i, '')
     .trim();
+  if (/^(?:it|them|that|this|one|those|these|size|serving size|variant|option)s?$/i.test(subject)) {
+    subject = '';
+  }
   const requested = updateMatch[2].replace(/[?.!]+$/, '').trim();
   if (!requested) return { ops: [], notes: [] };
 
-  const matchingItems = basketItems.filter((item) => {
-    const itemName = item.name.trim().toLowerCase();
-    const wanted = subject.toLowerCase();
-    return itemName && (!wanted || wanted.includes(itemName) || itemName.includes(wanted));
-  });
-  const candidates = matchingItems.length > 0
-    ? matchingItems
-    : subject
-      ? []
-      : basketItems.length === 1
-        ? basketItems
+  let matchingItems = subject
+    ? basketItems.filter((item) => {
+        const itemName = item.name.trim().toLowerCase();
+        const wanted = subject.toLowerCase();
+        return itemName && (wanted.includes(itemName) || itemName.includes(wanted));
+      })
+    : [];
+  if (matchingItems.length === 0 && !subject) {
+    if (basketItems.length === 1) {
+      matchingItems = basketItems;
+    } else {
+      // Several items: prefer the one the assistant last talked about.
+      const recent = [...history].reverse().find((entry) => entry.role === 'assistant');
+      const mention = (recent?.content ?? '').toLowerCase();
+      const mentioned = mention
+        ? basketItems.filter((item) => {
+            const itemName = item.name.trim().toLowerCase();
+            return itemName && mention.includes(itemName);
+          })
         : [];
-  if (candidates.length === 0) return { ops: [], notes: [] };
-  if (candidates.length > 1) {
+      if (mentioned.length === 1) matchingItems = mentioned;
+    }
+  }
+  if (matchingItems.length === 0) return { ops: [], notes: [] };
+  if (matchingItems.length > 1) {
     return {
       ops: [],
       notes: [`There are several basket items matching "${subject || 'that item'}". Please specify which one to update.`],
     };
   }
+  const candidates = matchingItems;
 
   const basketItem = candidates[0];
   const dish = menu.find((row) =>
@@ -1823,7 +1842,7 @@ Deno.serve(async (req: Request) => {
       : { ops: [], notes: [] };
     const changeRequested = basketChangeRequested(message, history);
     const naturalUpdate = changeRequested
-      ? resolveNaturalBasketUpdate(message ?? '', basketItems, menu, optionsByDish, variantsByDish)
+      ? resolveNaturalBasketUpdate(message ?? '', basketItems, menu, optionsByDish, variantsByDish, history)
       : { ops: [], notes: [] };
     const basketResolution = naturalUpdate.ops.length > 0 || naturalUpdate.notes.length > 0
       ? naturalUpdate
