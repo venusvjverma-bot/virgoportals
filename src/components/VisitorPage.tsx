@@ -55,11 +55,13 @@ interface ChatMessage {
 }
 
 interface ChatBasketOp {
-  action: 'add' | 'set' | 'remove' | 'clear';
+  action: 'add' | 'set' | 'switch' | 'remove' | 'clear';
   dishId?: string;
   dishName?: string;
   imageUrl?: string | null;
-  quantity?: number;
+  quantity?: number | null;
+  fromVariantId?: string | null;
+  fromVariantName?: string | null;
   price?: string;
   section?: string | null;
   servingOptionId?: string | null;
@@ -154,7 +156,7 @@ function serializeBasketForChat(basket: BasketItem[]) {
  * the exact matching line is touched, never a different one of the same dish.
  */
 function replyClaimsBasketSuccess(reply: string): boolean {
-  return /\b(added|i['’]?ve added|i have added|has been added|added to (?:your|the) basket|removed|taken out|done|certainly|absolutely|of course)\b/i.test(reply);
+  return /\b(added|i['’]?ve added|i have added|has been added|added to (?:your|the) basket|removed|taken out|switched|replaced|done|certainly|absolutely|of course)\b/i.test(reply);
 }
 
 function matchBasketLine(basket: BasketItem[], op: ChatBasketOp, servingOptionId?: string): BasketItem[] {
@@ -1091,6 +1093,60 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
           variantAdditionalPrice: op.variantAdditionalPrice ?? undefined,
           addOns,
         });
+        changed = true;
+        opCount += 1;
+        continue;
+      }
+      if (op.action === 'switch') {
+        // Variant switch on an existing line. The backend has already resolved
+        // the new variant against the dish's saved rows; here we find the
+        // current line, rewrite its variant identity, recompute the unit price
+        // and merge with a line that already has the new configuration.
+        const source = next.find((item) => {
+          if (item.dishId !== op.dishId || item.comboId) return false;
+          if (op.servingOptionId && (item.servingOptionId ?? null) !== op.servingOptionId) return false;
+          if (op.fromVariantId) return item.variantId === op.fromVariantId;
+          if (op.fromVariantName) return item.variantName === op.fromVariantName;
+          return true;
+        });
+        if (!source) {
+          failures.push(`"${op.dishName ?? 'That item'}" is not in your basket, so I could not switch its option. Add it first, then I can switch it.`);
+          continue;
+        }
+        const addOnOptions: AddOnOption[] = (source.addOns ?? []).map((a) => ({
+          id: a.id,
+          name: a.name,
+          price: a.price,
+          imageUrl: null,
+          category: '',
+        }));
+        // op.price is the canonical serving/dish base price from the backend;
+        // the variant surcharge and add-ons are layered on top of it.
+        const newUnitPrice = unitPriceWithExtras(op.price ?? source.price, op.variantAdditionalPrice, addOnOptions);
+        const switched: BasketItem = {
+          ...source,
+          price: newUnitPrice,
+          variantId: op.variantId ?? undefined,
+          variantName: op.variantName ?? undefined,
+          variantAdditionalPrice: op.variantAdditionalPrice ?? undefined,
+        };
+        // If another line already has the new configuration, merge into it —
+        // same behaviour as the manual variant edit in the basket panel.
+        const duplicate = next.find(
+          (item) =>
+            item !== source &&
+            item.dishId === switched.dishId &&
+            !item.comboId &&
+            (item.servingOptionId ?? null) === (switched.servingOptionId ?? null) &&
+            basketLineKey(item) === basketLineKey(switched)
+        );
+        if (duplicate) {
+          next = next
+            .filter((item) => item !== source)
+            .map((item) => (item === duplicate ? { ...item, quantity: Math.min(99, item.quantity + source.quantity) } : item));
+        } else {
+          next = next.map((item) => (item === source ? switched : item));
+        }
         changed = true;
         opCount += 1;
         continue;

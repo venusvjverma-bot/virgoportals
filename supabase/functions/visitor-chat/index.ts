@@ -564,13 +564,14 @@ function basketInstructions(): string {
     "You can change the guest's basket. Add one line per change, using the exact saved item names from the menu above:\n" +
     'BASKET: add 2 x <exact item name> (size <exact serving label>, variant <exact variant name>, no <exact ingredient>, +<exact add-on name>, note: <short request>)\n' +
     'BASKET: set 1 x <exact item name> (size <exact serving label>)\n' +
+    'BASKET: switch [2 x] <exact item name> (size <exact serving label>; from variant <current exact variant>; variant <new exact variant>)\n' +
     'BASKET: remove [2 x] <exact item name> (size <exact serving label>, variant <exact variant name>, no <exact ingredient>, +<exact add-on name>)\n' +
     'BASKET: clear\n' +
-    "'add' puts items in the basket, 'set' changes the quantity of an item already in the basket, 'remove' takes an item out of the basket ('remove 2 x …' removes 2 units and keeps the rest; without a number the whole item goes), 'clear' empties the basket. " +
+    "'add' puts items in the basket, 'set' changes the quantity of an item already in the basket, 'switch' changes an existing line to another saved variant, 'remove' takes an item out of the basket ('remove 2 x …' removes 2 units and keeps the rest; without a number the whole item goes), 'clear' empties the basket. " +
     'One change per BASKET line. Only use names copied exactly from the SAVED MENU. Never use BASKET for combos — combos are chosen from their cards only. ' +
     'The VISITOR BASKET block above is the authoritative current basket — always check it before answering questions about the basket. ' +
     'EVERY basket change MUST have its own BASKET line in the same reply. A change without a BASKET line does not happen — never say you changed the basket unless you emitted the BASKET line for it. ' +
-    "Use 'set' only for an item already listed in the VISITOR BASKET block. If the item is not in the basket yet, use 'add' instead. " +
+    "Use 'set' only for an item already listed in the VISITOR BASKET block. If the item is not in the basket yet, use 'add' instead. Use 'switch' when the guest wants to change an existing line to another variant; include both the current variant after 'from variant' and the requested variant after 'variant'. The backend validates the current line and changes it without adding a duplicate. " +
     'A variant is a product customization (for example, oat milk or soya milk), NOT a serving size. Serving size is a separate choice. '
     + 'Each item\u2019s "Serving options (size)" list and its "Available variants" list are different choices. When the guest asks for a variant, check that item\u2019s Available variants list only — never decide a variant is unavailable because it is missing from the serving options, and never offer a size change instead of a variant. ' +
     'For an add, when the guest requests a variant, include it in the same item\'s BASKET line as (variant <exact variant name>). ' +
@@ -785,12 +786,14 @@ function resolveDirective(directive: string, menu: DishRow[], sectionFilter: str
  * operation could not be applied (ambiguity, missing size, unknown item).
  */
 export interface BasketOp {
-  action: 'add' | 'set' | 'remove' | 'clear';
+  action: 'add' | 'set' | 'switch' | 'remove' | 'clear';
   dishId?: string;
   dishName?: string;
   /** Saved dish image URL, carried so chat-added lines render like manual ones. */
   imageUrl?: string | null;
-  quantity?: number;
+  quantity?: number | null;
+  fromVariantId?: string | null;
+  fromVariantName?: string | null;
   /** Canonical unit price (serving option price, or the dish price) from the DB. */
   price?: string;
   servingOptionId?: string | null;
@@ -943,6 +946,7 @@ export function resolveBasketOps(
     let rest: string;
     const addMatch = directive.match(/^(?:adds?|adding|added)\s+(.*)$/i);
     const setMatch = directive.match(/^(?:sets?|setting)\s+(.*)$/i);
+    const switchMatch = directive.match(/^(?:switch|switching|switched|replace|replacing|replaced)\s+(.*)$/i);
     const removeMatch = directive.match(/^(?:remove|removes?|removing|removed)\s+(.*)$/i);
     if (addMatch) {
       action = 'add';
@@ -950,6 +954,9 @@ export function resolveBasketOps(
     } else if (setMatch) {
       action = 'set';
       rest = setMatch[1];
+    } else if (switchMatch) {
+      action = 'switch';
+      rest = switchMatch[1];
     } else if (removeMatch) {
       action = 'remove';
       rest = removeMatch[1];
@@ -986,8 +993,10 @@ export function resolveBasketOps(
     // removals match no basket line at all.
     const sizeRaw = detail('size');
     const variantRaw = detail('variant');
+    const fromVariantRaw = detail('from variant');
     const sizeLabel = sizeRaw && NONE_LIKE_RE.test(sizeRaw) ? null : sizeRaw;
     const variantLabel = variantRaw && NONE_LIKE_RE.test(variantRaw) ? null : variantRaw;
+    const fromVariantLabel = fromVariantRaw && NONE_LIKE_RE.test(fromVariantRaw) ? null : fromVariantRaw;
     const noteText = detail('note');
     const addOnNames = (detail('+') ? detail('+')!.split(',').map((s) => s.trim()).filter(Boolean) : []).slice(0, BASKET_MAX_ADDONS_PER_ITEM);
     const noParts = (detail('no') ? detail('no')!.split(',').map((s) => s.trim()).filter(Boolean) : []);
@@ -1024,6 +1033,15 @@ export function resolveBasketOps(
         : null;
     if (variantLabel && !variant) {
       notes.push(`"${dish.name}" does not have a "${variantLabel}" option. Available options: ${activeVariants.map((v) => v.name).join(', ') || 'none'}.`);
+      continue;
+    }
+    const fromVariant = fromVariantLabel ? matchVariant(dish.id, fromVariantLabel, variantsByDish) : null;
+    if (fromVariantLabel && !fromVariant) {
+      notes.push(`"${dish.name}" does not have a "${fromVariantLabel}" option. Available options: ${activeVariants.map((v) => v.name).join(', ') || 'none'}.`);
+      continue;
+    }
+    if (action === 'switch' && !variant) {
+      notes.push(`Please specify which saved variant of "${dish.name}" you want to switch to.`);
       continue;
     }
 
@@ -1070,6 +1088,26 @@ export function resolveBasketOps(
         addOns: addOnRows.map((a) => ({ id: a.id, name: a.name, price: a.price })),
         removedIngredientIds: removedIngredients.map((i) => i.id),
         removedIngredientLabels: removedIngredients.map((i) => i.label),
+      });
+      continue;
+    }
+
+    if (action === 'switch') {
+      ops.push({
+        action: 'switch',
+        dishId: dish.id,
+        dishName: dish.name,
+        imageUrl: dish.image_url ?? null,
+        quantity: quantity ?? null,
+        price: serving?.price ?? dish.price,
+        section: dish.section ?? 'food',
+        servingOptionId: serving?.id ?? null,
+        servingLabel: serving?.label ?? null,
+        fromVariantId: fromVariant?.id ?? null,
+        fromVariantName: fromVariant?.name ?? null,
+        variantId: variant?.id ?? null,
+        variantName: variant?.name ?? null,
+        variantAdditionalPrice: variant?.additional_price ?? null,
       });
       continue;
     }
@@ -1187,7 +1225,7 @@ function detectRequestedSections(message: string): string[] | null {
  * never triggers the corrective retry.
  */
 export function replyClaimsBasketSuccess(reply: string): boolean {
-  return /\b(added|i['’]?ve added|i have added|has been added|added to (?:your|the) basket|done|certainly|absolutely|of course)\b/i.test(reply);
+  return /\b(added|i['’]?ve added|i have added|has been added|added to (?:your|the) basket|removed|taken out|switched|replaced|done|certainly|absolutely|of course)\b/i.test(reply);
 }
 
 function extractTokenCount(value: unknown): number | null {

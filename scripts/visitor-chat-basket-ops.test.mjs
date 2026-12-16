@@ -144,6 +144,37 @@ t('replyClaimsBasketSuccess still detects "added"', () => {
   if (replyClaimsBasketSuccess('Which size would you like?')) throw new Error('should not match');
 });
 
+t('switch resolves to a switch op with the new variant identity', () => {
+  const { ops, notes } = resolveBasketOps(['switch House Wine (size Glass; from variant Red; variant White)'], ...args);
+  if (notes.length) throw new Error('notes: ' + notes.join('; '));
+  const op = ops[0] ?? {};
+  if (op.action !== 'switch') throw new Error(JSON.stringify(op));
+  if (op.dishId !== 'wine-1' || op.servingOptionId !== 'so-glass') throw new Error(JSON.stringify(op));
+  if (op.fromVariantId !== 'var-red' || op.fromVariantName !== 'Red') throw new Error(JSON.stringify(op));
+  if (op.variantId !== 'var-white' || op.variantName !== 'White' || op.variantAdditionalPrice !== '10 SEK') throw new Error(JSON.stringify(op));
+  if (op.price !== '90 SEK' || op.imageUrl !== 'img-wine-1.jpg') throw new Error(JSON.stringify(op));
+});
+
+t('switch keeps quantity and accepts replace wording', () => {
+  const { ops, notes } = resolveBasketOps(['replace 2 x House Wine (from variant Red; variant White)'], ...args);
+  if (notes.length) throw new Error('notes: ' + notes.join('; '));
+  const op = ops[0] ?? {};
+  if (op.action !== 'switch' || op.quantity !== 2) throw new Error(JSON.stringify(op));
+  if (op.variantId !== 'var-white') throw new Error(JSON.stringify(op));
+});
+
+t('switch to an unknown variant: note, no op', () => {
+  const { ops, notes } = resolveBasketOps(['switch House Wine (variant Ros\u00e9)'], ...args);
+  if (ops.length !== 0) throw new Error('should not switch: ' + JSON.stringify(ops));
+  if (notes.length !== 1 || !/Red|White/.test(notes[0])) throw new Error(notes.join('; '));
+});
+
+t('switch without a target variant: note, no op', () => {
+  const { ops, notes } = resolveBasketOps(['switch House Wine (size Glass)'], ...args);
+  if (ops.length !== 0) throw new Error(JSON.stringify(ops));
+  if (notes.length !== 1) throw new Error(notes.join('; '));
+});
+
 let failed = 0;
 for (const [status, label] of results) {
   console.log(status, label);
