@@ -7,8 +7,11 @@ import { execSync } from 'child_process';
 
 const src = readFileSync('src/components/VisitorPage.tsx', 'utf8');
 const lines = src.split('\n');
-const setIdx = lines.findIndex((l) => l.includes("op.action === 'set'"));
-const removeIdx = lines.findIndex((l, i) => i > setIdx && l.includes("op.action === 'remove'"));
+// Match the branch marker only as an `if` statement so the held-op selection
+// in the send handler (`ops.find((op) => op.action === ...)`) does not confuse
+// the extraction.
+const setIdx = lines.findIndex((l) => l.includes("if (op.action === 'set')"));
+const removeIdx = lines.findIndex((l, i) => i > setIdx && l.includes("if (op.action === 'remove')"));
 if (setIdx === -1 || removeIdx === -1) throw new Error('set branch boundaries not found');
 const branch = lines.slice(setIdx, removeIdx).join('\n');
 

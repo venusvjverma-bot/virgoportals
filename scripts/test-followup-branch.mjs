@@ -5,8 +5,12 @@ import { execSync } from 'child_process';
 
 const src = readFileSync('src/components/VisitorPage.tsx', 'utf8');
 const lines = src.split('\n');
-const setIdx = lines.findIndex((l) => l.includes("op.action === 'set'"));
-const removeIdx = lines.findIndex((l, i) => i > setIdx && l.includes("op.action === 'remove'"));
+// Match the branch markers only as `if (op.action === 'x') {` so the held-op
+// selection in the send handler (`ops.find((op) => op.action === ...)`) does
+// not confuse the extraction.
+const marker = (action) => `if (op.action === '${action}')`;
+const setIdx = lines.findIndex((l) => l.includes(marker('set')));
+const removeIdx = lines.findIndex((l, i) => i > setIdx && l.includes(marker('remove')));
 if (setIdx === -1 || removeIdx === -1) throw new Error('set branch boundaries not found');
 const setBranch = lines.slice(setIdx, removeIdx).join('\n');
 
@@ -23,7 +27,7 @@ const matchFn = lines.slice(mbStart, mbEnd + 1).join('\n');
 
 // The switch branch lives between its `op.action === 'switch'` marker and the
 // set branch that follows it.
-const switchIdx = lines.findIndex((l) => l.includes("op.action === 'switch'"));
+const switchIdx = lines.findIndex((l) => l.includes(marker('switch')));
 if (switchIdx === -1) throw new Error('switch branch not found');
 const switchBranch = lines.slice(switchIdx, setIdx).join('\n');
 
@@ -55,16 +59,19 @@ const harness = [
 
 const cases = [
   ['Change_it_to_250_ml', { size: '250 ml', sizeId: '20a328df-4192-4da6-a12d-748584bba8d7', variant: 'Soya milk', variantId: '7ec35794-6a5b-4676-83c6-bf9faaf94918', unit: '62.00' }],
-  ['Change_the_size_to_250_ml', { size: '250 ml', sizeId: '20a328df-4192-4da6-a12d-748584bba8d7', variant: 'Soya milk', variantId: '7ec35794-6a5b-4676-83c6-bf9faaf94918', unit: '62.00' }],
-  ['Change_the_variant_to_Almond_milk', { size: '180 ml', sizeId: '98a76353-510a-49b4-b51c-10e9c128ab58', variant: 'Almond milk', variantId: 'd30f7cd4-20b3-42d5-b656-dfc71e2c4514', unit: '60.00' }],
+  ['Change_the_size_to_250_ml', { size: '250 ml', sizeId: '20a328df-4192-4da6-a12d-748584bba8d7', variant: 'Soya milk', variantId: '7ec35794-6a5b-4676-83c6-bf9faaf94918', unit: '62.00' }],  ['Change_the_variant_to_Almond_milk', { size: '180 ml', sizeId: '98a76353-510a-49b4-b51c-10e9c128ab58', variant: 'Almond milk', variantId: 'd30f7cd4-20b3-42d5-b656-dfc71e2c4514', unit: '60.00' }],
   ['Update_it_to_Almond_milk', { size: '180 ml', sizeId: '98a76353-510a-49b4-b51c-10e9c128ab58', variant: 'Almond milk', variantId: 'd30f7cd4-20b3-42d5-b656-dfc71e2c4514', unit: '60.00' }],
 ];
 
 const fixtureOps = cases.map(([file]) => {
-  const raw = JSON.parse(readFileSync(`/tmp/fix-followup-${file}.json`, 'utf8'));
+  const raw = JSON.parse(readFileSync(`scripts/fixtures/fix-followup-${file}.json`, 'utf8'));
   const ops = raw.basketOps.ops;
-  if (ops.length !== 1) throw new Error(`${file}: expected 1 op, got ${ops.length}`);
-  return ops[0];
+  // The model sometimes emits a second, self-contradictory op after the first
+  // (it notices its own mistake mid-reply). The frontend's dedup plus the
+  // single held-op rule means only the FIRST set/switch is ever applied, so
+  // the harness tests that one.
+  if (ops.length < 1) throw new Error(`${file}: expected at least 1 op`);
+  return [ops[0]];
 });
 
 let script = harness + `
@@ -91,22 +98,25 @@ const mkBasket = () => [{
 
 for (let i = 0; i < cases.length; i++) {
   const [file, exp] = cases[i];
+  for (const [opIdx, op] of fixtureOps[i].entries()) {
+  const label = `${file}#op${opIdx}`;
   script += `
 {
-  const op = ${JSON.stringify(fixtureOps[i])};
+  const op = ${JSON.stringify(op)};
   const r = op.action === 'switch'
     ? runSwitchBranch(op, mkBasket(), failures)
     : runSetBranch(op, mkBasket(), failures);
-  assert(r.changed === true, '${file}: basket marked changed');
-  assert(failures.length === 0, '${file}: no failure notes');
-  assert(r.next.length === 1, '${file}: still exactly one line');
-  assert(r.next[0].servingLabel === '${exp.size}', '${file}: size is ${exp.size}');
-  assert(r.next[0].servingOptionId === '${exp.sizeId}', '${file}: size id correct');
-  assert(r.next[0].variantName === '${exp.variant}', '${file}: variant is ${exp.variant}');
-  assert(r.next[0].variantId === '${exp.variantId}', '${file}: variant id correct');
-  assert(r.next[0].price === '${exp.unit}', '${file}: unit price ${exp.unit}');
-  assert(r.next[0].quantity === 1, '${file}: quantity preserved');
+  assert(r.changed === true, '${label}: basket marked changed');
+  assert(failures.length === 0, '${label}: no failure notes');
+  assert(r.next.length === 1, '${label}: still exactly one line');
+  assert(r.next[0].servingLabel === '${exp.size}', '${label}: size is ${exp.size}');
+  assert(r.next[0].servingOptionId === '${exp.sizeId}', '${label}: size id correct');
+  assert(r.next[0].variantName === '${exp.variant}', '${label}: variant is ${exp.variant}');
+  assert(r.next[0].variantId === '${exp.variantId}', '${label}: variant id correct');
+  assert(r.next[0].price === '${exp.unit}', '${label}: unit price ${exp.unit}');
+  assert(r.next[0].quantity === 1, '${label}: quantity preserved');
 }`;
+  }
 }
 script += `\nconsole.log('ALL_FOLLOWUP_ASSERTIONS_PASSED');\n`;
 

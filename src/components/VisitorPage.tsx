@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { AlertTriangle, AlertCircle, Layers, Loader2, RotateCcw, Send, ShoppingBasket, Sparkles, UtensilsCrossed } from 'lucide-react';
+import { AlertTriangle, AlertCircle, Check, Layers, Loader2, RotateCcw, Send, ShoppingBasket, Sparkles, UtensilsCrossed } from 'lucide-react';
 import { Notice } from '@/components/ui/Notice';
 import { ItemDetailPanel, type DishSelection } from '@/components/visitor/ItemDetailPanel';
 import { ComboDetailPanel, type ComboSubmission } from '@/components/visitor/ComboDetailPanel';
@@ -52,6 +52,14 @@ interface ChatMessage {
   dishes: Dish[];
   combos?: VisitorCombo[];
   sectionHeadings?: Record<string, string> | null;
+  pendingUpdate?: ChatBasketOp | null;
+  updateApplied?: boolean;
+}
+
+/** A held change to an existing basket line: applied only after the guest confirms. */
+interface PendingBasketUpdate {
+  op: ChatBasketOp;
+  messageId: string | null;
 }
 
 interface ChatBasketOp {
@@ -273,6 +281,8 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
   const [presentationDependencies, setPresentationDependencies] = useState<Record<string, string>>({});
   const [completedPresentationIds, setCompletedPresentationIds] = useState<Set<string>>(() => new Set());
   const [checkoutOffer, setCheckoutOffer] = useState(false);
+  // Held update to an existing basket line, applied only on Confirm.
+  const [pendingUpdate, setPendingUpdate] = useState<PendingBasketUpdate | null>(null);
   const handlePresentationComplete = useCallback((id: string) => {
     setCompletedPresentationIds((previous) => {
       if (previous.has(id)) return previous;
@@ -693,18 +703,22 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
         language,
         basket: serializeBasketForChat(basketRef.current),
       });
-      const opNotes = applyChatOps(result.basketOps ?? { ops: [], notes: [] });
-      setCheckoutOffer(result.checkoutOffer === true);
-      const reply = opNotes.length > 0 && replyClaimsBasketSuccess(result.reply)
-        ? 'I could not update your basket. Please check the note below and try again.'
-        : result.reply;
+      // An update to an EXISTING line (set/switch) is held for confirmation:
+      // the assistant proposes the change and the guest confirms before the
+      // basket moves. Adds, removals and clears stay immediate.
+      const ops = result.basketOps?.ops ?? [];
+      const heldOp = ops.find((op) => op.action === 'set' || op.action === 'switch') ?? null;
+      const immediateOps = heldOp ? ops.filter((op) => op !== heldOp) : ops;
+      const opNotes = applyChatOps({ ops: immediateOps, notes: result.basketOps?.notes ?? [] });
       const botMessage: ChatMessage = {
         id: crypto.randomUUID(),
         role: 'bot',
-        text: reply,
+        text: result.reply,
         dishes: result.dishes ?? [],
         combos: result.combos ?? [],
         sectionHeadings: result.sectionHeadings ?? null,
+        pendingUpdate: heldOp ?? null,
+        updateApplied: false,
       };
       const newMessages = [...transcriptRef.current, botMessage];
       const followUp = result.followUp?.trim() ?? '';
@@ -726,6 +740,8 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
       }
       transcriptRef.current = newMessages;
       setMessages(newMessages);
+      setPendingUpdate(heldOp ? { op: heldOp, messageId: botMessage.id } : null);
+      setCheckoutOffer(result.checkoutOffer === true && !heldOp);
       if (opNotes.length > 0) {
         appendBotNote(opNotes.map((note) => `- ${note}`).join('\n'));
       }
@@ -758,6 +774,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     setPresentationDependencies({});
     setCompletedPresentationIds(new Set());
     setCheckoutOffer(false);
+    setPendingUpdate(null);
     // The restored conversation no longer exists, so the next language
     // selection must send a fresh greeting instead of being skipped.
     setChatRestored(false);
@@ -951,6 +968,38 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
 
   function handleRemoveFromBasket(dishId: string, servingOptionId: string | null, removedKey?: string) {
     setBasket((prev) => prev.filter((item) => !(item.dishId === dishId && (item.servingOptionId ?? null) === servingOptionId && basketLineKey(item) === (removedKey ?? ''))));
+  }
+
+  // Applies the held set/switch operation after the guest confirms the proposal.
+  function handleConfirmPendingUpdate() {
+    const pending = pendingUpdate;
+    if (!pending) return;
+    setPendingUpdate(null);
+    const opNotes = applyChatOps({ ops: [pending.op], notes: [] });
+    if (pending.messageId) {
+      transcriptRef.current = transcriptRef.current.map((message) =>
+        message.id === pending.messageId ? { ...message, pendingUpdate: null, updateApplied: true } : message
+      );
+      setMessages(transcriptRef.current);
+    }
+    if (opNotes.length > 0) {
+      appendBotNote(opNotes.map((note) => `- ${note}`).join('\n'));
+    } else {
+      appendBotNote('Done — your basket has been updated.');
+    }
+  }
+
+  // Discards the held update; the basket keeps its current configuration.
+  function handleCancelPendingUpdate() {
+    const pending = pendingUpdate;
+    setPendingUpdate(null);
+    if (pending?.messageId) {
+      transcriptRef.current = transcriptRef.current.map((message) =>
+        message.id === pending.messageId ? { ...message, pendingUpdate: null, updateApplied: false } : message
+      );
+      setMessages(transcriptRef.current);
+    }
+    appendBotNote('No problem — I left your basket unchanged.');
   }
 
   async function handleCheckoutConfirmed(result: ConfirmedOrder) {
@@ -1483,6 +1532,18 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
                 onPresentationComplete={handlePresentationComplete}
                 showCheckoutButton={isLastBot}
                 onGoToCheckout={() => setOverlay('checkout')}
+                showUpdateProposal={
+                  message.role === 'bot' &&
+                  pendingUpdate?.messageId === message.id &&
+                  pendingUpdate.op !== null
+                }
+                onUpdateLabel={
+                  pendingUpdate
+                    ? describeBasketUpdate(pendingUpdate.op, basket)
+                    : ''
+                }
+                onConfirmUpdate={handleConfirmPendingUpdate}
+                onCancelUpdate={handleCancelPendingUpdate}
               />
             );
           })}
@@ -1754,6 +1815,27 @@ function TypingMessage({ text }: { text: string }) {
   return <span className="italic text-ink-muted">{text}<TypingDots /></span>;
 }
 
+/**
+ * Describes a held set/switch operation in the guest's language, e.g.
+ * "Change Cappuccino from 180 ml to 250 ml?" — the proposal card's text.
+ */
+function describeBasketUpdate(op: ChatBasketOp, basket: BasketItem[]): string {
+  const name = op.dishName || 'your item';
+  const current = basket.find((item) => item.dishId === op.dishId);
+  const parts: string[] = [];
+  if (op.servingLabel && op.servingLabel !== current?.servingLabel) {
+    parts.push(`size to ${op.servingLabel}`);
+  }
+  if (op.variantName && op.variantName !== current?.variantName) {
+    parts.push(`${parts.length ? 'variant' : 'option'} to ${op.variantName}`);
+  }
+  if (op.quantity != null && current && op.quantity !== current.quantity) {
+    parts.push(`quantity to ${op.quantity}`);
+  }
+  if (parts.length === 0) return `Update ${name} in your basket?`;
+  return `Change ${parts.map((p) => p).join(' and ')} of ${name}?`;
+}
+
 function MessageBubble({
   message,
   currency,
@@ -1763,6 +1845,10 @@ function MessageBubble({
   onPresentationComplete,
   showCheckoutButton,
   onGoToCheckout,
+  showUpdateProposal,
+  onUpdateLabel,
+  onConfirmUpdate,
+  onCancelUpdate,
 }: {
   message: ChatMessage;
   currency: string;
@@ -1772,6 +1858,10 @@ function MessageBubble({
   onPresentationComplete: (id: string) => void;
   showCheckoutButton?: boolean;
   onGoToCheckout?: () => void;
+  showUpdateProposal?: boolean;
+  onUpdateLabel?: string;
+  onConfirmUpdate?: () => void;
+  onCancelUpdate?: () => void;
 }) {
   const isVisitor = message.role === 'visitor';
   const [displayedText, setDisplayedText] = useState(animateText ? '' : message.text);
@@ -1977,6 +2067,31 @@ function MessageBubble({
             <ShoppingBasket className="h-4 w-4" />
             Go to checkout
           </button>
+        ) : null}
+        {showUpdateProposal ? (
+          <div className="space-y-2 rounded-2xl bg-white p-3 shadow-soft ring-1 ring-cream-200">
+            <p className="text-sm font-semibold leading-snug text-ink">
+              {onUpdateLabel || 'Update this item in your basket?'}
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onConfirmUpdate}
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold shadow-soft transition-all duration-200 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-olive-500 active:scale-[0.98]"
+                style={{ backgroundColor: '#EB7C10', color: '#FFFFFF' }}
+              >
+                <Check className="h-4 w-4" />
+                Yes, update
+              </button>
+              <button
+                type="button"
+                onClick={onCancelUpdate}
+                className="flex flex-1 items-center justify-center rounded-xl bg-cream-100 px-4 py-2.5 text-sm font-bold text-ink-soft ring-1 ring-cream-200 transition-all duration-200 hover:bg-cream-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-olive-500 active:scale-[0.98]"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
         ) : null}
       </div>
     </div>

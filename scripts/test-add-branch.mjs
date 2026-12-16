@@ -7,8 +7,8 @@ import { execSync } from 'child_process';
 
 const src = readFileSync('src/components/VisitorPage.tsx', 'utf8');
 const lines = src.split('\n');
-const addIdx = lines.findIndex((l) => l.includes("op.action === 'add'"));
-const switchIdx = lines.findIndex((l, i) => i > addIdx && l.includes("op.action === 'switch'"));
+const addIdx = lines.findIndex((l) => l.includes("if (op.action === 'add' && op.dishName)"));
+const switchIdx = lines.findIndex((l, i) => i > addIdx && l.includes("if (op.action === 'switch')"));
 if (addIdx === -1 || switchIdx === -1) throw new Error('add branch boundaries not found');
 const branch = lines.slice(addIdx, switchIdx).join('\n');
 
