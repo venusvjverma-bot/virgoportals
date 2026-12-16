@@ -571,7 +571,8 @@ function basketInstructions(): string {
     'The VISITOR BASKET block above is the authoritative current basket — always check it before answering questions about the basket. ' +
     'EVERY basket change MUST have its own BASKET line in the same reply. A change without a BASKET line does not happen — never say you changed the basket unless you emitted the BASKET line for it. ' +
     "Use 'set' only for an item already listed in the VISITOR BASKET block. If the item is not in the basket yet, use 'add' instead. " +
-    'A variant is a product customization (for example, oat milk or soya milk), NOT a serving size. Serving size is a separate choice. ' +
+    'A variant is a product customization (for example, oat milk or soya milk), NOT a serving size. Serving size is a separate choice. '
+    + 'Each item\u2019s "Serving options (size)" list and its "Available variants" list are different choices. When the guest asks for a variant, check that item\u2019s Available variants list only — never decide a variant is unavailable because it is missing from the serving options, and never offer a size change instead of a variant. ' +
     'For an add, when the guest requests a variant, include it in the same item\'s BASKET line as (variant <exact variant name>). ' +
     'Choose a variant only from the Available variants listed under that exact dish in SAVED MENU; never transfer a variant from another dish or invent one. ' +
     'If the requested variant is not available for that dish, do not add a different variant — explain the available choices and ask the guest what they prefer. ' +
@@ -787,6 +788,8 @@ export interface BasketOp {
   action: 'add' | 'set' | 'remove' | 'clear';
   dishId?: string;
   dishName?: string;
+  /** Saved dish image URL, carried so chat-added lines render like manual ones. */
+  imageUrl?: string | null;
   quantity?: number;
   /** Canonical unit price (serving option price, or the dish price) from the DB. */
   price?: string;
@@ -851,7 +854,14 @@ function matchVariant(dishId: string, name: string | undefined, variantsByDish: 
   if (!name) return null;
   const needle = name.trim().toLowerCase();
   if (!needle) return null;
-  return variants.find((v) => v.name.trim().toLowerCase() === needle) ?? null;
+  // Exact match wins; a reworded model phrasing ("Oat" for "Oat milk") falls
+  // back to the same one-way containment rule serving options use. The result
+  // is still one of this dish's own saved variants — never another dish's.
+  return variants.find((v) => v.name.trim().toLowerCase() === needle)
+    ?? variants.find((v) => {
+      const name = v.name.trim().toLowerCase();
+      return name.length > 2 && (name.includes(needle) || needle.includes(name));
+    }) ?? null;
 }
 
 function matchRemovableIngredient(dishId: string, label: string, ingredientsByDish: Map<string, RemovableIngredientRow[]>): RemovableIngredientRow | null {
@@ -957,8 +967,15 @@ export function resolveBasketOps(
 
     const { base, inside } = parseParenthetical(rest);
     const detailParts = inside ? inside.split(';').map((part) => part.trim()) : [];
+    // Word labels need a boundary: "note: extra spicy" must not also match the
+    // "no <ingredient>" label just because it starts with "no".
     const detail = (label: string): string | null => {
-      const found = detailParts.find((part) => part.toLowerCase().startsWith(label));
+      const found = detailParts.find((part) => {
+        const lower = part.toLowerCase();
+        if (lower === label) return true;
+        if (label === '+') return lower.startsWith('+');
+        return lower.startsWith(`${label} `) || lower.startsWith(`${label}:`);
+      });
       if (!found) return null;
       const value = found.slice(label.length).replace(/^\s*:\s*/, '').trim();
       return value || null;
@@ -1074,6 +1091,7 @@ export function resolveBasketOps(
       action: 'add',
       dishId: dish.id,
       dishName: dish.name,
+      imageUrl: dish.image_url ?? null,
       quantity: quantity ?? 1,
       price: serving?.price ?? dish.price,
       section: dish.section ?? 'food',

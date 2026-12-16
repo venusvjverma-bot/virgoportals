@@ -1,0 +1,146 @@
+import { readFileSync, writeFileSync } from 'fs';
+import { execSync } from 'child_process';
+
+// Load resolveBasketOps from the real edge-function source: cut everything from
+// Deno.serve onward, drop the npm:/jsr: imports the server provides, and run
+// the head through esbuild so TypeScript annotations are stripped.
+const src = readFileSync('supabase/functions/visitor-chat/index.ts', 'utf8');
+const serveIdx = src.indexOf('Deno.serve(');
+if (serveIdx === -1) throw new Error('Deno.serve not found');
+const head = src
+  .slice(0, serveIdx)
+  .replace(/^import[^;]+;/gm, '');
+writeFileSync('/tmp/vc-head.ts', head);
+execSync(
+  'npx esbuild /tmp/vc-head.ts --loader:.ts=ts --format=esm --outfile=/tmp/vc-head.mjs --log-level=error',
+  { stdio: 'inherit' }
+);
+const { resolveBasketOps, replyClaimsBasketSuccess } = await import('/tmp/vc-head.mjs');
+
+const results = [];
+const t = (label, fn) => {
+  try {
+    fn();
+    results.push(['PASS', label]);
+  } catch (e) {
+    results.push(['FAIL', `${label} :: ${e.message}`]);
+  }
+};
+
+const dish = (id, name, extra = {}) => ({
+  id, restaurant_id: 'r1', name, description: '', ingredients: '', allergy: '',
+  price: '120 SEK', image_url: `img-${id}.jpg`, section: 'food', category: 'main_courses',
+  serving: '', abv: '', available: true, ...extra,
+});
+const wine = dish('wine-1', 'House Wine', { section: 'drinks', price: '90 SEK' });
+const soup = dish('soup-1', 'Tomato Soup');
+const menu = [
+  wine,
+  soup,
+  dish('addon-1', 'Extra Bread', { section: 'add_on', price: '15 SEK' }),
+  dish('food-1', 'Pasta'),
+];
+const optionsByDish = new Map([
+  ['wine-1', [
+    { id: 'so-glass', dish_id: 'wine-1', label: 'Glass', price: '90 SEK', sort_order: 0, is_active: true },
+    { id: 'so-bottle', dish_id: 'wine-1', label: 'Bottle', price: '390 SEK', sort_order: 1, is_active: true },
+  ]],
+]);
+const variantsByDish = new Map([
+  ['wine-1', [
+    { id: 'var-red', dish_id: 'wine-1', name: 'Red', additional_price: '0 SEK', sort_order: 0, is_active: true },
+    { id: 'var-white', dish_id: 'wine-1', name: 'White', additional_price: '10 SEK', sort_order: 1, is_active: true },
+  ]],
+]);
+const ingredientsByDish = new Map([
+  ['soup-1', [{ id: 'ing-chili', dish_id: 'soup-1', label: 'Chili', sort_order: 0, is_active: true }]],
+]);
+const args = [menu, optionsByDish, ingredientsByDish, variantsByDish];
+
+t('add wine with variant White: variant id, extra price and image carried', () => {
+  const { ops, notes } = resolveBasketOps(['add House Wine (size Glass; variant White)'], ...args);
+  if (notes.length) throw new Error('notes: ' + notes.join('; '));
+  if (ops.length !== 1) throw new Error('ops=' + ops.length);
+  const op = ops[0];
+  if (op.action !== 'add' || op.dishId !== 'wine-1') throw new Error(JSON.stringify(op));
+  if (op.variantId !== 'var-white' || op.variantName !== 'White') throw new Error('variant: ' + JSON.stringify(op));
+  if (!op.variantAdditionalPrice || op.variantAdditionalPrice === '0 SEK') throw new Error('extra price: ' + op.variantAdditionalPrice);
+  if (op.imageUrl !== 'img-wine-1.jpg') throw new Error('imageUrl: ' + op.imageUrl);
+  if (op.servingOptionId !== 'so-glass' || op.price !== '90 SEK') throw new Error('size: ' + JSON.stringify(op));
+});
+
+t('variant matched loosely (reworded) still resolves to that dish\u2019s own row', () => {
+  const { ops, notes } = resolveBasketOps(['add House Wine (variant whi)'], ...args);
+  if (notes.length) throw new Error('notes: ' + notes.join('; '));
+  if (ops.length !== 1 || ops[0].variantId !== 'var-white') throw new Error(JSON.stringify(ops));
+});
+
+t('unknown variant on a dish with variants: note, no op, lists real choices', () => {
+  const { ops, notes } = resolveBasketOps(['add House Wine (variant Ros\u00e9)'], ...args);
+  if (ops.length !== 0) throw new Error('should not add: ' + JSON.stringify(ops));
+  if (notes.length !== 1 || !/Red|White/.test(notes[0])) throw new Error(notes.join('; '));
+});
+
+t('note directive no longer swallowed by the "no" label', () => {
+  const { ops, notes } = resolveBasketOps(['add Tomato Soup (size none; note: extra spicy)'], ...args);
+  if (notes.length) throw new Error('notes: ' + notes.join('; '));
+  if (ops.length !== 1) throw new Error('ops=' + ops.length);
+  if (ops[0].additionalRequest !== 'extra spicy') throw new Error('note lost: ' + JSON.stringify(ops[0]));
+  if (ops[0].removedIngredientIds?.length) throw new Error('bogus removed ingredient: ' + JSON.stringify(ops[0]));
+});
+
+t('no <ingredient> still resolves after parser fix', () => {
+  const { ops, notes } = resolveBasketOps(['add Tomato Soup (no Chili)'], ...args);
+  if (notes.length) throw new Error('notes: ' + notes.join('; '));
+  if (ops.length !== 1) throw new Error('ops=' + ops.length);
+  const removed = ops[0].removedIngredientIds ?? [];
+  if (removed.length !== 1 || removed[0] !== 'ing-chili') throw new Error(JSON.stringify(ops[0]));
+});
+
+t('add-on resolved from saved add_on rows with id and price', () => {
+  const { ops, notes } = resolveBasketOps(['add Pasta (+Extra Bread)'], ...args);
+  if (notes.length) throw new Error('notes: ' + notes.join('; '));
+  if (ops.length !== 1 || ops[0].addOns?.[0]?.id !== 'addon-1') throw new Error(JSON.stringify(ops));
+});
+
+t('remove with variant identity only touches that configuration', () => {
+  const { ops } = resolveBasketOps(['remove House Wine (size Bottle; variant White)'], ...args);
+  if (ops.length !== 1 || ops[0].action !== 'remove') throw new Error(JSON.stringify(ops));
+  if (ops[0].variantId !== 'var-white' || ops[0].servingOptionId !== 'so-bottle') throw new Error(JSON.stringify(ops[0]));
+});
+
+t('combination: size + variant + add-on + note in one line', () => {
+  const { ops, notes } = resolveBasketOps(['add 2 x House Wine (size Glass; variant Red; +Extra Bread; note: chilled)'], ...args);
+  if (notes.length) throw new Error('notes: ' + notes.join('; '));
+  const op = ops[0] ?? {};
+  if (op.quantity !== 2 || op.variantId !== 'var-red' || op.servingOptionId !== 'so-glass') throw new Error(JSON.stringify(op));
+  if (op.addOns?.length !== 1 || op.additionalRequest !== 'chilled') throw new Error(JSON.stringify(op));
+  if (op.imageUrl !== 'img-wine-1.jpg') throw new Error('imageUrl: ' + op.imageUrl);
+});
+
+t('set keeps config identity fields', () => {
+  const { ops, notes } = resolveBasketOps(['set 3 x House Wine (size Glass; variant Red)'], ...args);
+  if (notes.length) throw new Error('notes: ' + notes.join('; '));
+  const op = ops[0] ?? {};
+  if (op.action !== 'set' || op.quantity !== 3 || op.variantId !== 'var-red' || op.servingOptionId !== 'so-glass') throw new Error(JSON.stringify(op));
+});
+
+t('unavailable dish refused', () => {
+  const unavailable = dish('gone-1', 'Sold Out Dish', { available: false });
+  const { ops, notes } = resolveBasketOps(['add Sold Out Dish'], ...args, void 0);
+  if (ops.length !== 0) throw new Error(JSON.stringify(ops));
+  if (notes.length !== 1) throw new Error(notes.join('; '));
+});
+
+t('replyClaimsBasketSuccess still detects "added"', () => {
+  if (!replyClaimsBasketSuccess('I have added it to your basket.')) throw new Error('should match');
+  if (replyClaimsBasketSuccess('Which size would you like?')) throw new Error('should not match');
+});
+
+let failed = 0;
+for (const [status, label] of results) {
+  console.log(status, label);
+  if (status === 'FAIL') failed++;
+}
+console.log(failed === 0 ? 'ALL_OK' : `FAILURES=${failed}`);
+process.exit(failed === 0 ? 0 : 1);

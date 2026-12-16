@@ -58,6 +58,7 @@ interface ChatBasketOp {
   action: 'add' | 'set' | 'remove' | 'clear';
   dishId?: string;
   dishName?: string;
+  imageUrl?: string | null;
   quantity?: number;
   price?: string;
   section?: string | null;
@@ -1063,8 +1064,9 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
       }
       if (op.action === 'add' && op.dishName) {
         // The backend resolves names against the scoped menu and returns
-        // canonical IDs and prices, so the chat path never guesses and never
-        // depends on a card being present. Only a real menu row can arrive here.
+        // canonical IDs, prices and the dish's saved image URL, so the chat
+        // path never guesses and never depends on a card being present. Only
+        // a real menu row can arrive here.
         const addOns: AddOnOption[] = (op.addOns ?? []).map((a) => ({
           id: a.id,
           name: a.name,
@@ -1076,7 +1078,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
           dishId: op.dishId,
           name: op.dishName,
           price: unitPriceWithExtras(op.price ?? '0', op.variantAdditionalPrice, addOns),
-          imageUrl: null,
+          imageUrl: op.imageUrl ?? null,
           section: op.section ?? 'food',
           quantity: Math.max(1, Math.min(99, op.quantity ?? 1)),
           servingOptionId: op.servingOptionId ?? null,
