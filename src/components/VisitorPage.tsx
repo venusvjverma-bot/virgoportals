@@ -1270,7 +1270,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
       ) : null}
 
       <header
-        className="relative z-10 shrink-0 pt-[env(safe-area-inset-top)]"
+        className="relative z-10 flex-shrink-0 pt-[env(safe-area-inset-top)]"
         style={{ background: 'linear-gradient(90deg, #3F5037 0%, #A4AE91 100%)' }}
       >
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-5 py-2.5 sm:py-3">
