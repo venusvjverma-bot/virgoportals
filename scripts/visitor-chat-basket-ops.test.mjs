@@ -15,7 +15,7 @@ execSync(
   'npx esbuild /tmp/vc-head.ts --loader:.ts=ts --format=esm --outfile=/tmp/vc-head.mjs --log-level=error',
   { stdio: 'inherit' }
 );
-const { resolveBasketOps, replyClaimsBasketSuccess } = await import('/tmp/vc-head.mjs');
+const { resolveBasketOps, resolveNaturalBasketUpdate, replyClaimsBasketSuccess } = await import('/tmp/vc-head.mjs');
 
 const results = [];
 const t = (label, fn) => {
@@ -251,6 +251,37 @@ t('identical duplicate ops are collapsed (switch, set, remove)', () => {
   if (setOps.length !== 1) throw new Error('set dedup: ' + setOps.length);
   const { ops: rmOps } = resolveBasketOps(['remove House Wine', 'remove House Wine'], ...args);
   if (rmOps.length !== 1) throw new Error('remove dedup: ' + rmOps.length);
+});
+
+const existingWine = [{
+  dishId: 'wine-1',
+  name: 'House Wine',
+  price: '90.00',
+  quantity: 1,
+  section: 'drinks',
+  servingOptionId: 'so-glass',
+  servingLabel: 'Glass',
+  variantName: 'Red',
+  variantAdditionalPrice: '0 SEK',
+  addOns: [],
+  removedIngredientLabels: [],
+}];
+
+t('natural update request changes an existing item to another variant', () => {
+  const { ops, notes } = resolveNaturalBasketUpdate('Update my House Wine to White', existingWine, menu, optionsByDish, variantsByDish);
+  if (notes.length) throw new Error(notes.join('; '));
+  const op = ops[0] ?? {};
+  if (op.action !== 'set' || op.dishId !== 'wine-1') throw new Error(JSON.stringify(op));
+  if (op.variantId !== 'var-white' || op.variantName !== 'White' || op.variantAdditionalPrice !== '10 SEK') throw new Error(JSON.stringify(op));
+  if (op.servingOptionId !== 'so-glass' || op.price !== '90 SEK') throw new Error(JSON.stringify(op));
+});
+
+t('natural update request changes an existing item to another serving size', () => {
+  const { ops, notes } = resolveNaturalBasketUpdate('Change the size of my House Wine to Bottle', existingWine, menu, optionsByDish, variantsByDish);
+  if (notes.length) throw new Error(notes.join('; '));
+  const op = ops[0] ?? {};
+  if (op.action !== 'set' || op.servingOptionId !== 'so-bottle' || op.servingLabel !== 'Bottle') throw new Error(JSON.stringify(op));
+  if (op.variantId !== 'var-red' || op.price !== '390 SEK') throw new Error(JSON.stringify(op));
 });
 
 let failed = 0;

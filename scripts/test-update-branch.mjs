@@ -40,8 +40,10 @@ const harness = [
   '}',
 ].join('\n');
 
-const liveSize = JSON.parse(readFileSync('/tmp/live-update-size.json', 'utf8'));
+const liveSize = JSON.parse(readFileSync('/tmp/live-direct-size.json', 'utf8'));
 const sizeOp = liveSize.basketOps.ops[0];
+const liveVariant = JSON.parse(readFileSync('/tmp/live-direct-variant.json', 'utf8'));
+const variantOp = liveVariant.basketOps.ops[0];
 
 const script = harness + `
 const failures = [];
@@ -77,9 +79,10 @@ assert(next[0].variantId === ${JSON.stringify('5829be78-472f-4f7b-b256-042b4042e
 assert(next[0].price === '52.00', 'price recomputed to 52.00 (got ' + next[0].price + ')');
 assert(next[0].quantity === 1, 'quantity unchanged');
 
-// Variant change via set: model emits a set op carrying the new variant.
-const opVariant = { action: 'set', dishId: 'bb22985c-3f4b-4e82-aeaf-0e43d92c1763', dishName: 'Cappuccino', quantity: 1, price: 'SEK 45', servingOptionId: '98a76353-510a-49b4-b51c-10e9c128ab58', servingLabel: '180 ml', variantId: '7ec35794-6a5b-4676-83c6-bf9faaf94918', variantName: 'Soya milk', variantAdditionalPrice: '10' };
-const r2 = runSetBranch(opVariant, basket, []);
+// Variant change via set: the live backend operation carries the new variant.
+const variantOp = ${JSON.stringify(variantOp)};
+if (variantOp.action !== 'set') throw new Error('live variant op is not set: ' + variantOp.action);
+const r2 = runSetBranch(variantOp, basket, []);
 assert(r2.next[0].variantId === '7ec35794-6a5b-4676-83c6-bf9faaf94918', 'variant changed to Soya milk id');
 assert(r2.next[0].variantName === 'Soya milk', 'variant name updated');
 assert(r2.next[0].variantAdditionalPrice === '10', 'variant surcharge applied');

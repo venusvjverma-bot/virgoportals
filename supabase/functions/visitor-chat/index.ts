@@ -159,6 +159,7 @@ interface BasketComboSelectionInput {
 }
 
 interface BasketItemInput {
+  dishId?: string;
   name: string;
   price: string;
   quantity: number;
@@ -879,7 +880,7 @@ function matchRemovableIngredient(dishId: string, label: string, ingredientsByDi
  * fabricate operations.
  */
 const BASKET_INTENT_RE =
-  /\b(add|adds|adding|added|remove|removes|removing|removed|take\s.*out|takes\s.*out|swap|swapped|replace|replaced|switch|switched|change|changed|make\s+it|make\s+that|instead|another|extra|quantity|basket|order|give\s+me|can\s+i\s+get|can\s+i\s+have|i\s+want|i\s*['’]?ll\s+have|i\s+would\s+like)\b/i;
+  /\b(add|adds|adding|added|remove|removes|removing|removed|take\s.*out|takes\s.*out|swap|swapped|replace|replaced|switch|switched|change|changed|update|updated|modify|modified|edit|edited|make\s+it|make\s+that|instead|another|extra|quantity|basket|order|give\s+me|can\s+i\s+get|can\s+i\s+have|i\s+want|i\s*['’]?ll\s+have|i\s+would\s+like)\b/i;
 const AFFIRMATIVE_RE = /^(?:yes|yeah|yep|sure|please|go\s+ahead|okay|ok|that\s+one|this\s+one|add\s+it|do\s+it)\b/i;
 const BASKET_OFFER_RE = /\b(?:shall|should|would\s+you\s+like|do\s+you\s+want|want\s+me|can\s+i)\b.{0,100}\badd\b/i;
 
@@ -1212,6 +1213,102 @@ export function resolveBasketOps(
     return true;
   });
   return { ops: dedupedOps.slice(0, MAX_BASKET_OPS_PER_REPLY), notes: notes.slice(0, MAX_BASKET_OPS_PER_REPLY).map((note) => note.slice(0, MAX_BASKET_NOTE_CHARS)) };
+}
+
+/**
+ * Resolves a direct size or variant update from the guest's request when the
+ * model omitted a BASKET line. The request is still validated against the
+ * current basket and this dish's saved rows before an operation is returned.
+ */
+export function resolveNaturalBasketUpdate(
+  message: string,
+  basketItems: BasketItemInput[],
+  menu: DishRow[],
+  optionsByDish: Map<string, ServingOptionRow[]>,
+  variantsByDish: Map<string, VariantRow[]>
+): { ops: BasketOp[]; notes: string[] } {
+  const updateMatch = message.match(
+    /\b(?:update|updated|change|changed|modify|modified|edit|edited|adjust|make)\b([\s\S]*?)\b(?:to|into|with)\b([\s\S]+)$/i
+  );
+  if (!updateMatch) return { ops: [], notes: [] };
+
+  const subject = updateMatch[1]
+    .replace(/^(?:the\s+)?(?:size|serving\s+size|variant|option)\s+(?:of|for)\s+/i, '')
+    .replace(/^(?:my|the|this|that)\s+/i, '')
+    .trim();
+  const requested = updateMatch[2].replace(/[?.!]+$/, '').trim();
+  if (!requested) return { ops: [], notes: [] };
+
+  const matchingItems = basketItems.filter((item) => {
+    const itemName = item.name.trim().toLowerCase();
+    const wanted = subject.toLowerCase();
+    return itemName && (!wanted || wanted.includes(itemName) || itemName.includes(wanted));
+  });
+  const candidates = matchingItems.length > 0
+    ? matchingItems
+    : subject
+      ? []
+      : basketItems.length === 1
+        ? basketItems
+        : [];
+  if (candidates.length === 0) return { ops: [], notes: [] };
+  if (candidates.length > 1) {
+    return {
+      ops: [],
+      notes: [`There are several basket items matching "${subject || 'that item'}". Please specify which one to update.`],
+    };
+  }
+
+  const basketItem = candidates[0];
+  const dish = menu.find((row) =>
+    (basketItem.dishId && row.id === basketItem.dishId) ||
+    row.name.trim().toLowerCase() === basketItem.name.trim().toLowerCase()
+  );
+  if (!dish) return { ops: [], notes: [`I could not find "${basketItem.name}" on the current menu.`] };
+
+  const activeOptions = (optionsByDish.get(dish.id) ?? []).filter((option) => option.is_active);
+  const activeVariants = (variantsByDish.get(dish.id) ?? []).filter((variant) => variant.is_active);
+  const requestedLower = requested.toLowerCase();
+  const sizeHits = activeOptions.filter((option) => {
+    const label = option.label.trim().toLowerCase();
+    return label && requestedLower.includes(label);
+  });
+  const variantHits = activeVariants.filter((variant) => {
+    const name = variant.name.trim().toLowerCase();
+    return name && requestedLower.includes(name);
+  });
+
+  if (sizeHits.length > 1 || variantHits.length > 1) {
+    return {
+      ops: [],
+      notes: [`Please specify one size or variant to update "${dish.name}" to.`],
+    };
+  }
+  if (sizeHits.length === 0 && variantHits.length === 0) return { ops: [], notes: [] };
+
+  const currentServing = matchServingOption(dish.id, basketItem.servingLabel ?? undefined, optionsByDish);
+  const currentVariant = matchVariant(dish.id, basketItem.variantName ?? undefined, variantsByDish);
+  const serving = sizeHits[0] ?? currentServing;
+  const variant = variantHits[0] ?? currentVariant;
+
+  return {
+    ops: [{
+      action: 'set',
+      dishId: dish.id,
+      dishName: dish.name,
+      quantity: clampBasketQuantity(Number.isInteger(basketItem.quantity) ? basketItem.quantity : 1),
+      price: serving?.price ?? dish.price,
+      servingOptionId: serving?.id ?? null,
+      servingLabel: serving?.label ?? null,
+      variantId: variant?.id ?? null,
+      variantName: variant?.name ?? null,
+      variantAdditionalPrice: variant?.additional_price ?? null,
+      addOns: [],
+      removedIngredientIds: [],
+      removedIngredientLabels: [],
+    }],
+    notes: [],
+  };
 }
 
 /**
@@ -1721,10 +1818,16 @@ Deno.serve(async (req: Request) => {
 
     await supabase.from('usage_events').insert({ restaurant_id: restaurantId, kind: 'message' });
 
-    const basketResolution = basketDirectives.length > 0
+    const modelBasketResolution = basketDirectives.length > 0
       ? resolveBasketOps(basketDirectives, menu, optionsByDish, ingredientsByDish, variantsByDish)
       : { ops: [], notes: [] };
     const changeRequested = basketChangeRequested(message, history);
+    const naturalUpdate = changeRequested
+      ? resolveNaturalBasketUpdate(message ?? '', basketItems, menu, optionsByDish, variantsByDish)
+      : { ops: [], notes: [] };
+    const basketResolution = naturalUpdate.ops.length > 0 || naturalUpdate.notes.length > 0
+      ? naturalUpdate
+      : modelBasketResolution;
     const safeReply =
       changeRequested && basketResolution.ops.length === 0 && replyClaimsBasketSuccess(reply)
         ? 'I could not change your basket because the requested basket operation was not accepted. Please try the request again.'
