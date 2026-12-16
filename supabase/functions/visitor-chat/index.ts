@@ -416,7 +416,12 @@ function buildRestaurantTimeContext(timezone: string): string {
   }
 }
 
-function buildMenuContext(dishes: DishRow[], optionsByDish: Map<string, ServingOptionRow[]>, currency = 'SEK'): string {
+function buildMenuContext(
+  dishes: DishRow[],
+  optionsByDish: Map<string, ServingOptionRow[]>,
+  variantsByDish: Map<string, VariantRow[]>,
+  currency = 'SEK'
+): string {
   if (dishes.length === 0) return 'This restaurant has not saved any dishes yet.';
   const header = `All prices are in ${currency}.`;
   return header + '\n\n' + dishes
@@ -428,12 +433,22 @@ function buildMenuContext(dishes: DishRow[], optionsByDish: Map<string, ServingO
       ];
       const opts = (optionsByDish.get(dish.id) ?? []).filter((o) => o.is_active);
       if (opts.length > 0) {
-        lines.push(`Serving options:`);
+        lines.push('Serving options (size):');
         for (const opt of opts) {
           lines.push(`  - ${opt.label}: ${opt.price}`);
         }
       } else if (dish.price) {
         lines.push(`Price: ${dish.price}`);
+      }
+      const variants = (variantsByDish.get(dish.id) ?? []).filter((variant) => variant.is_active);
+      if (variants.length > 0) {
+        lines.push('Available variants (product customizations, separate from serving size):');
+        for (const variant of variants) {
+          const extra = variant.additional_price && parsePriceMinor(variant.additional_price) !== null
+            ? ` (+${variant.additional_price})`
+            : '';
+          lines.push(`  - ${variant.name}${extra}`);
+        }
       }
       if (dish.description) lines.push(`Description: ${dish.description}`);
       if (dish.ingredients) lines.push(`Ingredients: ${dish.ingredients}`);
@@ -556,6 +571,11 @@ function basketInstructions(): string {
     'The VISITOR BASKET block above is the authoritative current basket — always check it before answering questions about the basket. ' +
     'EVERY basket change MUST have its own BASKET line in the same reply. A change without a BASKET line does not happen — never say you changed the basket unless you emitted the BASKET line for it. ' +
     "Use 'set' only for an item already listed in the VISITOR BASKET block. If the item is not in the basket yet, use 'add' instead. " +
+    'A variant is a product customization (for example, oat milk or soya milk), NOT a serving size. Serving size is a separate choice. ' +
+    'For an add, when the guest requests a variant, include it in the same item\'s BASKET line as (variant <exact variant name>). ' +
+    'Choose a variant only from the Available variants listed under that exact dish in SAVED MENU; never transfer a variant from another dish or invent one. ' +
+    'If the requested variant is not available for that dish, do not add a different variant — explain the available choices and ask the guest what they prefer. ' +
+    'If no variant is requested, leave the variant field out. ' +
     'Only use size, variant, no and + options that are actually listed for that item. ' +
     "If the guest's request is ambiguous, ask a clarifying question in your reply instead of using a BASKET line. " +
     'After a BASKET line, confirm in your reply what changed.\n' +
@@ -1376,7 +1396,7 @@ Deno.serve(async (req: Request) => {
     const basketContext = buildBasketContext(basketItems, restaurantCurrency);
     const basketBlock = basketContext ? `\n\n${basketContext}\n\n` : '';
 
-    const menuContextText = buildMenuContext(menu, optionsByDish, restaurantCurrency);
+    const menuContextText = buildMenuContext(menu, optionsByDish, variantsByDish, restaurantCurrency);
     const comboBlock = buildComboContext(combos, restaurantCurrency);
     const savedMenuBlock = `--- SAVED MENU ---\n${menuContextText}${comboBlock ? `\n\n${comboBlock}` : ''}`;
     const requestBody: Record<string, unknown> = {
