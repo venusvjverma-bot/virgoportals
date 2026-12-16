@@ -154,7 +154,7 @@ function serializeBasketForChat(basket: BasketItem[]) {
  * the exact matching line is touched, never a different one of the same dish.
  */
 function replyClaimsBasketSuccess(reply: string): boolean {
-  return /\b(added|i['’]?ve added|i have added|has been added|added to (?:your|the) basket|removed|taken out|done|certainly|absolutely|of course|(?:i['’]?ll|i will)\s+(?:swap|replace|switch)|swapped|replaced|switched)\b/i.test(reply);
+  return /\b(added|i['’]?ve added|i have added|has been added|added to (?:your|the) basket|removed|taken out|done|certainly|absolutely|of course)\b/i.test(reply);
 }
 
 function matchBasketLine(basket: BasketItem[], op: ChatBasketOp, servingOptionId?: string): BasketItem[] {

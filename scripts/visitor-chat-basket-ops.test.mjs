@@ -132,16 +132,6 @@ t('set keeps config identity fields', () => {
   if (op.action !== 'set' || op.quantity !== 3 || op.variantId !== 'var-red' || op.servingOptionId !== 'so-glass') throw new Error(JSON.stringify(op));
 });
 
-t('variant swap is represented as remove old configuration then add new configuration', () => {
-  const { ops, notes } = resolveBasketOps([
-    'remove 1 x House Wine (size Glass; variant Red)',
-    'add 2 x House Wine (size Glass; variant White)',
-  ], ...args);
-  if (notes.length || ops.length !== 2) throw new Error(JSON.stringify({ ops, notes }));
-  if (ops[0].action !== 'remove' || ops[0].variantId !== 'var-red') throw new Error(JSON.stringify(ops[0]));
-  if (ops[1].action !== 'add' || ops[1].quantity !== 2 || ops[1].variantId !== 'var-white') throw new Error(JSON.stringify(ops[1]));
-});
-
 t('unavailable dish refused', () => {
   const unavailable = dish('gone-1', 'Sold Out Dish', { available: false });
   const { ops, notes } = resolveBasketOps(['add Sold Out Dish'], ...args, void 0);
@@ -149,9 +139,8 @@ t('unavailable dish refused', () => {
   if (notes.length !== 1) throw new Error(notes.join('; '));
 });
 
-t('replyClaimsBasketSuccess detects completed swaps and avoids questions', () => {
-  if (!replyClaimsBasketSuccess('I have added it to your basket.')) throw new Error('should match add');
-  if (!replyClaimsBasketSuccess("I’ll swap the old variant for the requested one.")) throw new Error('should match swap');
+t('replyClaimsBasketSuccess still detects "added"', () => {
+  if (!replyClaimsBasketSuccess('I have added it to your basket.')) throw new Error('should match');
   if (replyClaimsBasketSuccess('Which size would you like?')) throw new Error('should not match');
 });
 

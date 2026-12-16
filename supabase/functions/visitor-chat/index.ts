@@ -571,7 +571,6 @@ function basketInstructions(): string {
     'The VISITOR BASKET block above is the authoritative current basket — always check it before answering questions about the basket. ' +
     'EVERY basket change MUST have its own BASKET line in the same reply. A change without a BASKET line does not happen — never say you changed the basket unless you emitted the BASKET line for it. ' +
     "Use 'set' only for an item already listed in the VISITOR BASKET block. If the item is not in the basket yet, use 'add' instead. " +
-    "To swap, replace, or change an existing configured item, never use 'set' with the new configuration: 'set' changes quantity only for the exact line already in the basket. Emit two BASKET lines in order — first remove the old exact configuration, then add the requested new configuration. If the guest asks to swap one and add one more, remove one old unit and add two units of the new configuration. Use the exact saved item, size, variant, add-on, and ingredient names from the basket and menu. " +
     'A variant is a product customization (for example, oat milk or soya milk), NOT a serving size. Serving size is a separate choice. '
     + 'Each item\u2019s "Serving options (size)" list and its "Available variants" list are different choices. When the guest asks for a variant, check that item\u2019s Available variants list only — never decide a variant is unavailable because it is missing from the serving options, and never offer a size change instead of a variant. ' +
     'For an add, when the guest requests a variant, include it in the same item\'s BASKET line as (variant <exact variant name>). ' +
@@ -877,7 +876,7 @@ function matchRemovableIngredient(dishId: string, label: string, ingredientsByDi
  * fabricate operations.
  */
 const BASKET_INTENT_RE =
-  /\b(add|adds|adding|added|remove|removes|removing|removed|take\s.*out|takes\s.*out|swap|replace|change|changed|switch|switched|make\s+it|make\s+that|instead|another|extra|quantity|basket|order|give\s+me|can\s+i\s+get|can\s+i\s+have|i\s+want|i\s*['’]?ll\s+have|i\s+would\s+like)\b/i;
+  /\b(add|adds|adding|added|remove|removes|removing|removed|take\s.*out|takes\s.*out|swap|replace|change|changed|make\s+it|make\s+that|instead|another|extra|quantity|basket|order|give\s+me|can\s+i\s+get|can\s+i\s+have|i\s+want|i\s*['’]?ll\s+have|i\s+would\s+like)\b/i;
 const AFFIRMATIVE_RE = /^(?:yes|yeah|yep|sure|please|go\s+ahead|okay|ok|that\s+one|this\s+one|add\s+it|do\s+it)\b/i;
 const BASKET_OFFER_RE = /\b(?:shall|should|would\s+you\s+like|do\s+you\s+want|want\s+me|can\s+i)\b.{0,100}\badd\b/i;
 
@@ -1188,7 +1187,7 @@ function detectRequestedSections(message: string): string[] | null {
  * never triggers the corrective retry.
  */
 export function replyClaimsBasketSuccess(reply: string): boolean {
-  return /\b(added|i['’]?ve added|i have added|has been added|added to (?:your|the) basket|done|certainly|absolutely|of course|(?:i['’]?ll|i will)\s+(?:swap|replace|switch)|swapped|replaced|switched)\b/i.test(reply);
+  return /\b(added|i['’]?ve added|i have added|has been added|added to (?:your|the) basket|done|certainly|absolutely|of course)\b/i.test(reply);
 }
 
 function extractTokenCount(value: unknown): number | null {
