@@ -1062,7 +1062,30 @@ export function resolveBasketOps(
         continue;
       }
     } else if (action === 'add') {
-      variant = activeVariants[0] ?? null;
+      // Grammar drift: the model often writes the variant into the item text
+      // ("add a Cappuccino with Soya milk") instead of a (variant …) label.
+      // Scan the directive for exactly one distinct saved variant of this dish.
+      // The dish's own saved name is removed first so a dish whose name happens
+      // to contain a variant word ("Flat White" / variant "White") cannot
+      // resolve to that variant when the guest only asked for the dish.
+      const lower = directive.toLowerCase();
+      const dishName = dish.name.trim().toLowerCase();
+      const outside = dishName ? lower.split(dishName).join(' ') : lower;
+      const hits = activeVariants.filter((v) => {
+        const name = v.name.trim().toLowerCase();
+        return name && outside.includes(name);
+      });
+      const distinct = new Set(hits.map((v) => v.id));
+      if (distinct.size === 1) {
+        variant = hits[0];
+      } else if (distinct.size === 0) {
+        // No variant nameable in the request → preselected variant, exactly
+        // like the manual dish-card flow.
+        variant = activeVariants[0] ?? null;
+      } else {
+        notes.push(`Please specify which saved variant of "${dish.name}" you want. Available options: ${activeVariants.map((v) => v.name).join(', ')}.`);
+        continue;
+      }
     } else {
       variant = null;
     }

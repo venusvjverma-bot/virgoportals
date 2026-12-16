@@ -82,6 +82,52 @@ t('add without a requested variant uses the first saved active variant', () => {
   if (op.variantId !== 'var-red' || op.variantName !== 'Red' || op.variantAdditionalPrice !== '0 SEK') throw new Error(JSON.stringify(op));
 });
 
+// Regression: the guest asks for a non-preselected variant in plain text
+// ("add a Cappuccino with Soya milk") — the model drifts it into the item text
+// instead of a (variant …) label. The op must carry the requested variant, not
+// the first saved one, or the basket shows the preselected variant while the
+// reply claims otherwise.
+t('add with variant named in item text resolves that variant (grammar drift)', () => {
+  const { ops, notes } = resolveBasketOps(['add House Wine with White (size Glass)'], ...args);
+  if (notes.length) throw new Error('notes: ' + notes.join('; '));
+  const op = ops[0] ?? {};
+  if (op.action !== 'add') throw new Error(JSON.stringify(op));
+  if (op.variantId !== 'var-white' || op.variantName !== 'White') throw new Error('variant: ' + JSON.stringify(op));
+  if (op.variantAdditionalPrice !== '10 SEK') throw new Error('extra price: ' + JSON.stringify(op));
+});
+
+t('add with variant named in prose without parentheses also resolves it', () => {
+  const { ops, notes } = resolveBasketOps(['add a House Wine with White please'], ...args);
+  if (notes.length) throw new Error('notes: ' + notes.join('; '));
+  if (ops.length !== 1 || ops[0].variantId !== 'var-white') throw new Error(JSON.stringify(ops));
+});
+
+t('add mentioning no variant still defaults to first saved variant', () => {
+  const { ops, notes } = resolveBasketOps(['add a House Wine with Glass size please'], ...args);
+  if (notes.length) throw new Error('notes: ' + notes.join('; '));
+  if (ops.length !== 1 || ops[0].variantId !== 'var-red') throw new Error(JSON.stringify(ops));
+});
+
+t('add with two distinct variant names in text: note, no op', () => {
+  const { ops, notes } = resolveBasketOps(['add House Wine with White and Red'], ...args);
+  if (ops.length !== 0) throw new Error('should not add: ' + JSON.stringify(ops));
+  if (notes.length !== 1 || !/Red|White/.test(notes[0])) throw new Error(notes.join('; '));
+});
+
+t('dish name containing a variant word does not trip the text scan', () => {
+  const flatWhite = dish('fw-1', 'Flat White', { section: 'drinks' });
+  const fwVariants = new Map([
+    ['fw-1', [
+      { id: 'fw-regular', dish_id: 'fw-1', name: 'Regular', additional_price: '0 SEK', sort_order: 0, is_active: true },
+      { id: 'fw-oat', dish_id: 'fw-1', name: 'Oat milk', additional_price: '5 SEK', sort_order: 1, is_active: true },
+    ]],
+  ]);
+  const fwMenu = [...menu, flatWhite];
+  const { ops, notes } = resolveBasketOps(['add Flat White'], fwMenu, optionsByDish, ingredientsByDish, fwVariants);
+  if (notes.length) throw new Error('notes: ' + notes.join('; '));
+  if (ops.length !== 1 || ops[0].variantId !== 'fw-regular') throw new Error(JSON.stringify(ops));
+});
+
 t('unknown variant on a dish with variants: note, no op, lists real choices', () => {
   const { ops, notes } = resolveBasketOps(['add House Wine (variant Ros\u00e9)'], ...args);
   if (ops.length !== 0) throw new Error('should not add: ' + JSON.stringify(ops));
