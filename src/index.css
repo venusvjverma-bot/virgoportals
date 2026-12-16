@@ -15,11 +15,17 @@
   html {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    /* The visitor chat is a fixed full-screen shell; the page itself must
+       never pan sideways on iOS after the keyboard opens. */
+    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   body {
     @apply bg-cream-100 font-sans text-ink antialiased;
     line-height: 1.5;
+    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   h1,

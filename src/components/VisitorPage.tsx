@@ -193,7 +193,7 @@ function useVisibleHeight(ref: RefObject<HTMLDivElement>, active: boolean) {
       // (window-scrolls) the page instead, which drags fixed elements out of
       // view. The shell already shrinks to the visual viewport height, so there
       // is no content to scroll — snap the page back while the input is focused.
-      if (inputFocused && window.scrollY !== 0) window.scrollTo(0, 0);
+      if (inputFocused && (window.scrollX !== 0 || window.scrollY !== 0)) window.scrollTo(0, 0);
       const height = Math.round(viewport.height);
       if (height === lastHeight) return;
       lastHeight = height;
@@ -1329,7 +1329,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
 
       <main
         ref={scrollRef}
-        className="relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-soft"
+        className="relative z-10 min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain scrollbar-soft"
       >
         <div ref={chatContentRef} className="mx-auto max-w-3xl space-y-3.5 px-5 py-4">
           {messages.length === 0 && !showSelector && !sending ? (
@@ -1764,7 +1764,7 @@ function MessageBubble({
 
   return (
     <div className={cn('flex animate-fade-in', isVisitor ? 'justify-end' : 'justify-start')}>
-      <div className={cn('max-w-[92%] space-y-3 sm:max-w-[80%]')}>
+      <div className={cn('min-w-0 max-w-[92%] space-y-3 sm:max-w-[80%]')}>
         <div
           className="relative"
           style={{
@@ -1787,7 +1787,7 @@ function MessageBubble({
           </svg>
           <div
             className={cn(
-              'rounded-[22px] px-4 py-2.5 text-sm leading-snug',
+              'rounded-[22px] px-4 py-2.5 text-sm leading-snug break-words',
               isVisitor
                 ? 'rounded-br-none bg-[#3F4F3A] text-white'
                 : 'rounded-bl-none bg-[#F6F1EA] text-[#1C1917]'
