@@ -221,6 +221,38 @@ t('switch without a target variant: note, no op', () => {
   if (notes.length !== 1) throw new Error(notes.join('; '));
 });
 
+// Regression: "update the product" — changing size or variant of an item
+// already in the basket. The set op must carry the new config identity AND
+// the canonical prices so the frontend can recompute the line total.
+t('set op carries new size identity and canonical price', () => {
+  const { ops, notes } = resolveBasketOps(['set House Wine (size Bottle)'], ...args);
+  if (notes.length) throw new Error('notes: ' + notes.join('; '));
+  const op = ops[0] ?? {};
+  if (op.action !== 'set') throw new Error(JSON.stringify(op));
+  if (op.servingOptionId !== 'so-bottle' || op.servingLabel !== 'Bottle') throw new Error('size: ' + JSON.stringify(op));
+  if (op.price !== '390 SEK') throw new Error('price: ' + JSON.stringify(op));
+});
+
+t('set op carries new variant identity and surcharge', () => {
+  const { ops, notes } = resolveBasketOps(['set House Wine (variant White)'], ...args);
+  if (notes.length) throw new Error('notes: ' + notes.join('; '));
+  const op = ops[0] ?? {};
+  if (op.action !== 'set') throw new Error(JSON.stringify(op));
+  if (op.variantId !== 'var-white' || op.variantName !== 'White') throw new Error('variant: ' + JSON.stringify(op));
+  if (op.variantAdditionalPrice !== '10 SEK') throw new Error('surcharge: ' + JSON.stringify(op));
+  if (op.price !== '90 SEK') throw new Error('price: ' + JSON.stringify(op));
+});
+
+t('identical duplicate ops are collapsed (switch, set, remove)', () => {
+  const dup = ['switch House Wine (from variant Red; variant White)', 'switch House Wine (from variant Red; variant White)'];
+  const { ops: switchOps } = resolveBasketOps(dup, ...args);
+  if (switchOps.length !== 1) throw new Error('switch dedup: ' + switchOps.length);
+  const { ops: setOps } = resolveBasketOps(['set House Wine (size Bottle)', 'set House Wine (size Bottle)'], ...args);
+  if (setOps.length !== 1) throw new Error('set dedup: ' + setOps.length);
+  const { ops: rmOps } = resolveBasketOps(['remove House Wine', 'remove House Wine'], ...args);
+  if (rmOps.length !== 1) throw new Error('remove dedup: ' + rmOps.length);
+});
+
 let failed = 0;
 for (const [status, label] of results) {
   console.log(status, label);

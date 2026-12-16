@@ -1163,10 +1163,14 @@ export function resolveBasketOps(
         dishId: dish.id,
         dishName: dish.name,
         quantity: quantity ?? 1,
+        // Canonical config prices so the frontend can recompute the line total
+        // when the op changes the size or variant of an existing basket line.
+        price: serving?.price ?? dish.price,
         servingOptionId: serving?.id ?? null,
         servingLabel: serving?.label ?? null,
         variantId: variant?.id ?? null,
         variantName: variant?.name ?? null,
+        variantAdditionalPrice: variant?.additional_price ?? null,
         addOns: addOnRows.map((a) => ({ id: a.id, name: a.name, price: a.price })),
         removedIngredientIds: removedIngredients.map((i) => i.id),
         removedIngredientLabels: removedIngredients.map((i) => i.label),
@@ -1195,7 +1199,19 @@ export function resolveBasketOps(
     });
   }
 
-  return { ops: ops.slice(0, MAX_BASKET_OPS_PER_REPLY), notes: notes.slice(0, MAX_BASKET_OPS_PER_REPLY).map((note) => note.slice(0, MAX_BASKET_NOTE_CHARS)) };
+  // The model sometimes emits the same change twice in one reply. Duplicate
+  // adds are harmless (they merge into quantity), but a repeated switch, set
+  // or remove runs against the already-updated basket and fails — drop exact
+  // duplicates of those actions.
+  const seenOps = new Set<string>();
+  const dedupedOps = ops.filter((op) => {
+    if (op.action === 'add') return true;
+    const key = JSON.stringify(op);
+    if (seenOps.has(key)) return false;
+    seenOps.add(key);
+    return true;
+  });
+  return { ops: dedupedOps.slice(0, MAX_BASKET_OPS_PER_REPLY), notes: notes.slice(0, MAX_BASKET_OPS_PER_REPLY).map((note) => note.slice(0, MAX_BASKET_NOTE_CHARS)) };
 }
 
 /**

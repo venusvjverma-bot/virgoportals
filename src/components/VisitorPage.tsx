@@ -1152,13 +1152,75 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
         continue;
       }
       if (op.action === 'set') {
-        const target = matchBasketLine(next, op, op.servingOptionId ?? undefined)[0];
-        if (!target) {
-          failures.push(`"${op.dishName ?? 'That item'}" is not in your basket, so I could not change its quantity.`);
+        // A pure quantity op names the line's current config, so match exactly
+        // (including the serving size) first. A size-change op names the NEW
+        // size the line does not have yet, so fall back to a config match
+        // without the size dimension.
+        // Matching ladder. A set op's size/variant fields hold the NEW values,
+        // but the basket line still has the old ones — so an exact match
+        // (guest/model names the current config, pure quantity change) is
+        // tried first, then progressively ignoring the new variant and size
+        // until the line is found. Multiple hits stay ambiguous and ask.
+        let targets = matchBasketLine(next, op, op.servingOptionId ?? undefined);
+        if (targets.length === 0) {
+          targets = matchBasketLine(next, { ...op, variantId: null, variantName: null }, op.servingOptionId ?? undefined);
+        }
+        if (targets.length === 0) {
+          targets = matchBasketLine(next, { ...op, variantId: null, variantName: null, servingOptionId: null, servingLabel: null });
+        }
+        if (targets.length === 0) {
+          failures.push(`"${op.dishName ?? 'That item'}" is not in your basket, so I could not update it.`);
           continue;
         }
-        const quantity = Math.max(1, Math.min(99, op.quantity ?? 1));
-        next = next.map((item) => (item === target ? { ...item, quantity } : item));
+        if (targets.length > 1) {
+          failures.push(`There are several "${op.dishName ?? 'matching items'}" in your basket. Which one would you like me to update?`);
+          continue;
+        }
+        const target = targets[0];
+        const changedSize = op.servingOptionId != null && (target.servingOptionId ?? null) !== op.servingOptionId;
+        const changedVariant = op.variantId != null && (target.variantId ?? null) !== op.variantId;
+        const quantity = Math.max(1, Math.min(99, op.quantity ?? target.quantity));
+        if (!changedSize && !changedVariant) {
+          // Pure quantity change.
+          next = next.map((item) => (item === target ? { ...item, quantity } : item));
+          changed = true;
+          opCount += 1;
+          continue;
+        }
+        // Size and/or variant change: rewrite the line's config identity,
+        // recompute the unit price, and merge into any line that already has
+        // the new configuration — same behaviour as the manual editors.
+        const addOnOptions: AddOnOption[] = (target.addOns ?? []).map((a) => ({
+          id: a.id,
+          name: a.name,
+          price: a.price,
+          imageUrl: null,
+          category: '',
+        }));
+        const updated: BasketItem = {
+          ...target,
+          quantity,
+          price: unitPriceWithExtras(op.price ?? target.price, op.variantAdditionalPrice, addOnOptions),
+          servingOptionId: op.servingOptionId ?? target.servingOptionId,
+          servingLabel: op.servingLabel ?? target.servingLabel,
+          variantId: op.variantId ?? target.variantId,
+          variantName: op.variantName ?? target.variantName,
+          variantAdditionalPrice: op.variantAdditionalPrice ?? target.variantAdditionalPrice,
+        };
+        const duplicate = next.find(
+          (item) =>
+            item !== target &&
+            item.dishId === updated.dishId &&
+            !item.comboId &&
+            basketLineKey(item) === basketLineKey(updated)
+        );
+        if (duplicate) {
+          next = next
+            .filter((item) => item !== target)
+            .map((item) => (item === duplicate ? { ...item, quantity: Math.min(99, item.quantity + updated.quantity) } : item));
+        } else {
+          next = next.map((item) => (item === target ? updated : item));
+        }
         changed = true;
         opCount += 1;
         continue;
