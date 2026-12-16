@@ -75,6 +75,13 @@ t('variant matched loosely (reworded) still resolves to that dish\u2019s own row
   if (ops.length !== 1 || ops[0].variantId !== 'var-white') throw new Error(JSON.stringify(ops));
 });
 
+t('add without a requested variant uses the first saved active variant', () => {
+  const { ops, notes } = resolveBasketOps(['add House Wine (size Glass)'], ...args);
+  if (notes.length) throw new Error('notes: ' + notes.join('; '));
+  const op = ops[0] ?? {};
+  if (op.variantId !== 'var-red' || op.variantName !== 'Red' || op.variantAdditionalPrice !== '0 SEK') throw new Error(JSON.stringify(op));
+});
+
 t('unknown variant on a dish with variants: note, no op, lists real choices', () => {
   const { ops, notes } = resolveBasketOps(['add House Wine (variant Ros\u00e9)'], ...args);
   if (ops.length !== 0) throw new Error('should not add: ' + JSON.stringify(ops));

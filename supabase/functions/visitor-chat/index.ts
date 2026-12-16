@@ -576,7 +576,7 @@ function basketInstructions(): string {
     'For an add, when the guest requests a variant, include it in the same item\'s BASKET line as (variant <exact variant name>). ' +
     'Choose a variant only from the Available variants listed under that exact dish in SAVED MENU; never transfer a variant from another dish or invent one. ' +
     'If the requested variant is not available for that dish, do not add a different variant — explain the available choices and ask the guest what they prefer. ' +
-    'If no variant is requested, leave the variant field out. ' +
+    'If no variant is requested for an add and the item has available variants, use the first listed active variant as the default, matching the manual product flow. Do not invent a different variant in the reply. ' +
     'Only use size, variant, no and + options that are actually listed for that item. ' +
     "If the guest's request is ambiguous, ask a clarifying question in your reply instead of using a BASKET line. " +
     'After a BASKET line, confirm in your reply what changed.\n' +
@@ -1016,9 +1016,14 @@ export function resolveBasketOps(
       notes.push(`"${dish.name}" does not have a "${sizeLabel}" size. Available sizes: ${(optionsByDish.get(dish.id) ?? []).filter((o) => o.is_active).map((o) => o.label).join(', ') || 'none'}.`);
       continue;
     }
-    const variant = matchVariant(dish.id, variantLabel, variantsByDish);
+    const activeVariants = (variantsByDish.get(dish.id) ?? []).filter((v) => v.is_active);
+    const variant = variantLabel
+      ? matchVariant(dish.id, variantLabel, variantsByDish)
+      : action === 'add'
+        ? activeVariants[0] ?? null
+        : null;
     if (variantLabel && !variant) {
-      notes.push(`"${dish.name}" does not have a "${variantLabel}" option. Available options: ${(variantsByDish.get(dish.id) ?? []).filter((v) => v.is_active).map((v) => v.name).join(', ') || 'none'}.`);
+      notes.push(`"${dish.name}" does not have a "${variantLabel}" option. Available options: ${activeVariants.map((v) => v.name).join(', ') || 'none'}.`);
       continue;
     }
 
