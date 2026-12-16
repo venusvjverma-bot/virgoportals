@@ -879,7 +879,7 @@ function matchRemovableIngredient(dishId: string, label: string, ingredientsByDi
  * fabricate operations.
  */
 const BASKET_INTENT_RE =
-  /\b(add|adds|adding|added|remove|removes|removing|removed|take\s.*out|takes\s.*out|swap|replace|change|changed|make\s+it|make\s+that|instead|another|extra|quantity|basket|order|give\s+me|can\s+i\s+get|can\s+i\s+have|i\s+want|i\s*['’]?ll\s+have|i\s+would\s+like)\b/i;
+  /\b(add|adds|adding|added|remove|removes|removing|removed|take\s.*out|takes\s.*out|swap|swapped|replace|replaced|switch|switched|change|changed|make\s+it|make\s+that|instead|another|extra|quantity|basket|order|give\s+me|can\s+i\s+get|can\s+i\s+have|i\s+want|i\s*['’]?ll\s+have|i\s+would\s+like)\b/i;
 const AFFIRMATIVE_RE = /^(?:yes|yeah|yep|sure|please|go\s+ahead|okay|ok|that\s+one|this\s+one|add\s+it|do\s+it)\b/i;
 const BASKET_OFFER_RE = /\b(?:shall|should|would\s+you\s+like|do\s+you\s+want|want\s+me|can\s+i)\b.{0,100}\badd\b/i;
 
@@ -992,8 +992,13 @@ export function resolveBasketOps(
     // literal size would drop adds behind a bogus clarification note and make
     // removals match no basket line at all.
     const sizeRaw = detail('size');
-    const variantRaw = detail('variant');
-    const fromVariantRaw = detail('from variant');
+    const variantRaw = detail('variant') ?? detail('to variant');
+    const fromVariantRawFull = detail('from variant');
+    // "(from variant Regular milk to Soya milk)" puts the target in the same
+    // part; the from-identity ends at the word "to".
+    const fromVariantRaw = fromVariantRawFull
+      ? fromVariantRawFull.split(/\s+to\s+/i)[0].trim() || null
+      : null;
     const sizeLabel = sizeRaw && NONE_LIKE_RE.test(sizeRaw) ? null : sizeRaw;
     const variantLabel = variantRaw && NONE_LIKE_RE.test(variantRaw) ? null : variantRaw;
     const fromVariantLabel = fromVariantRaw && NONE_LIKE_RE.test(fromVariantRaw) ? null : fromVariantRaw;
@@ -1026,23 +1031,40 @@ export function resolveBasketOps(
       continue;
     }
     const activeVariants = (variantsByDish.get(dish.id) ?? []).filter((v) => v.is_active);
-    const variant = variantLabel
-      ? matchVariant(dish.id, variantLabel, variantsByDish)
-      : action === 'add'
-        ? activeVariants[0] ?? null
-        : null;
-    if (variantLabel && !variant) {
-      notes.push(`"${dish.name}" does not have a "${variantLabel}" option. Available options: ${activeVariants.map((v) => v.name).join(', ') || 'none'}.`);
-      continue;
-    }
     const fromVariant = fromVariantLabel ? matchVariant(dish.id, fromVariantLabel, variantsByDish) : null;
     if (fromVariantLabel && !fromVariant) {
       notes.push(`"${dish.name}" does not have a "${fromVariantLabel}" option. Available options: ${activeVariants.map((v) => v.name).join(', ') || 'none'}.`);
       continue;
     }
-    if (action === 'switch' && !variant) {
-      notes.push(`Please specify which saved variant of "${dish.name}" you want to switch to.`);
-      continue;
+    let variant: VariantRow | null;
+    if (variantLabel) {
+      variant = matchVariant(dish.id, variantLabel, variantsByDish);
+      if (!variant) {
+        notes.push(`"${dish.name}" does not have a "${variantLabel}" option. Available options: ${activeVariants.map((v) => v.name).join(', ') || 'none'}.`);
+        continue;
+      }
+    } else if (action === 'switch') {
+      // Grammar drift: the model often writes the target into the item text
+      // ("switch Cappuccino to Soya milk") instead of a (variant …) label.
+      // Scan the directive for exactly one distinct saved variant of this dish
+      // (never the from-variant), then fall back to the single-variant default.
+      const lower = directive.toLowerCase();
+      const hits = activeVariants.filter(
+        (v) => v.id !== fromVariant?.id && lower.includes(v.name.trim().toLowerCase())
+      );
+      const distinct = new Set(hits.map((v) => v.id));
+      if (distinct.size === 1) {
+        variant = hits[0];
+      } else if (activeVariants.length === 1) {
+        variant = activeVariants[0];
+      } else {
+        notes.push(`Please specify which saved variant of "${dish.name}" you want to switch to. Available options: ${activeVariants.map((v) => v.name).join(', ')}.`);
+        continue;
+      }
+    } else if (action === 'add') {
+      variant = activeVariants[0] ?? null;
+    } else {
+      variant = null;
     }
 
     const removedIngredients: RemovableIngredientRow[] = [];
