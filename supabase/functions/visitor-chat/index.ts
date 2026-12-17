@@ -56,6 +56,16 @@ const LANGUAGE_ENGLISH_NAMES: Record<string, string> = {
   'Русский': 'Russian',
 };
 
+// For languages not written in Latin letters, name the script explicitly:
+// a weaker model otherwise drifts back to a Latin-script language.
+const LANGUAGE_SCRIPT_NOTES: Record<string, string> = {
+  '中文': 'Write in Simplified Chinese characters (中文). ',
+  'हिन्दी': 'Write in Devanagari script (हिन्दी). ',
+  'العربية': 'Write in Arabic script (العربية), right to left. ',
+  '日本語': 'Write in Japanese script (日本語). ',
+  'Русский': 'Write in Cyrillic script (Русский). ',
+};
+
 interface ModelConfig {
   provider?: string;
   apiKey?: string;
@@ -1723,9 +1733,14 @@ Deno.serve(async (req: Request) => {
     const langBlock = validLanguage
       ? `LANGUAGE RULE \u2014 FIRST PRIORITY: The guest selected ${langLabel} as their chat language. ` +
         `Write every guest-visible word in ${validLanguage}: your reply, any follow-up question, ` +
-        `suggestion prompts, section headings, and clarifying questions. This rule outranks the ` +
-        `language of these instructions, the menu below, the conversation history, and the guest's ` +
-        `own typing \u2014 even if the guest writes in another language, keep replying in ${validLanguage}. ` +
+        `suggestion prompts, section headings, and clarifying questions. ` +
+        `${LANGUAGE_SCRIPT_NOTES[validLanguage] ?? ''}` +
+        `Your first reply is a greeting: write that greeting entirely in ${validLanguage}, ` +
+        `including the welcome sentence \u2014 do not start in any other language and switch later. ` +
+        `The restaurant's city, country, and menu language never decide your reply language; ` +
+        `only the guest's selection does. This rule outranks the language of these instructions, ` +
+        `the menu below, the conversation history, and the guest's own typing \u2014 even if the ` +
+        `guest writes in another language, keep replying in ${validLanguage}. ` +
         `Change language only if the guest explicitly asks in the chat to switch to a different ` +
         `language; from that reply onward, use the new language they asked for. Keep dish names ` +
         `exactly as written in the menu, and keep the machine lines (CARDS:, BASKET:, FOLLOWUP:, ` +
@@ -1733,7 +1748,9 @@ Deno.serve(async (req: Request) => {
         `below \u2014 never translate those.\n\n`
       : '';
     const langReminder = validLanguage
-      ? `\nREMINDER: Reply in ${validLanguage} only, unless the guest explicitly asks in the chat to change language.`
+      ? `\nREMINDER: Your reply, starting with the greeting, must be in ${langLabel} only. ` +
+        `${LANGUAGE_SCRIPT_NOTES[validLanguage] ?? ''}` +
+        `Do not use any other language unless the guest explicitly asks in the chat to change language.`
       : '';
     const basketContext = buildBasketContext(basketItems, restaurantCurrency);
     const basketBlock = basketContext ? `\n\n${basketContext}\n\n` : '';
@@ -1752,7 +1769,7 @@ Deno.serve(async (req: Request) => {
             {
               role: 'system',
               content:
-                `${langBlock}${timeBlock}${resourceBlock}${systemPrompt}\n\n` +
+                `${timeBlock}${resourceBlock}${systemPrompt}\n\n${langBlock}` +
                 `You are generating suggestion bubbles for the guest based on the conversation so far ` +
                 `and the current contents of their basket. Do not write a chat reply, do not select ` +
                 `product cards, and do not include CARDS or FOLLOWUP lines.\n\n` +
@@ -1772,7 +1789,7 @@ Deno.serve(async (req: Request) => {
             {
               role: 'system',
               content:
-                `${langBlock}${timeBlock}${resourceBlock}${systemPrompt}\n\nYou may only use the menu below. ` +
+                `${timeBlock}${resourceBlock}${systemPrompt}\n\n${langBlock}You may only use the menu below. ` +
                 `You can change the guest's basket with the BASKET lines below, but never take payments ` +
                 `and never collect guest or payment details. ` +
                 `If a guest asks for something not on the menu, say so politely. ` +
