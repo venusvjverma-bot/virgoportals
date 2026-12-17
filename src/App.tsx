@@ -6,6 +6,8 @@ import { HostHome } from '@/components/HostHome';
 import { ForgotPasswordPage } from '@/components/ForgotPasswordPage';
 import { HostSignupPage } from '@/components/HostSignupPage';
 import { LoginPage } from '@/components/LoginPage';
+import { LoginSuccessOverlay } from '@/components/LoginSuccessOverlay';
+import { AnimatePresence, motion } from 'motion/react';
 import { ResetPasswordPage } from '@/components/ResetPasswordPage';
 import { VisitorPage } from '@/components/VisitorPage';
 
@@ -98,10 +100,15 @@ function App() {
     () => (window.history.state as { screen?: string } | null)?.screen === 'presentation',
   );
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [showWelcome, setShowWelcome] = useState(false);
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
   const [portalId] = useState<string | null>(() => readPortalIdFromUrl());
   const [resourceParams] = useState(() => readVisitorParamsFromUrl());
   const signedOutRef = useRef(false);
+  // True only between a manual sign-in submit and its session arriving, so
+  // the welcome overlay plays on fresh logins, never on session restore.
+  const freshLoginRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -128,6 +135,13 @@ function App() {
       if (!active || signedOutRef.current) return;
       setSession(next);
       setReady(true);
+      if (next && freshLoginRef.current) {
+        freshLoginRef.current = false;
+        const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if ((next.role === 'admin' || next.role === 'host') && !reduceMotion) {
+          setShowWelcome(true);
+        }
+      }
     });
 
     // Sync React navigation state with browser back/forward. When the user
@@ -156,6 +170,14 @@ function App() {
       window.history.replaceState({ screen: 'authed' }, '');
     }
   }, [session]);
+
+  // Dismiss the welcome overlay once the check has drawn and been seen;
+  // AnimatePresence plays the exit while the dashboard finishes revealing.
+  useEffect(() => {
+    if (!showWelcome) return;
+    const timer = window.setTimeout(() => setShowWelcome(false), 950);
+    return () => window.clearTimeout(timer);
+  }, [showWelcome]);
 
   function goToPresentation() {
     window.history.pushState({ screen: 'presentation' }, '');
@@ -190,18 +212,28 @@ function App() {
   }
 
   async function handleLogin(email: string, password: string) {
+    if (loginBusy) return;
     signedOutRef.current = false;
+    freshLoginRef.current = true;
+    setLoginBusy(true);
     try {
       await signIn(email, password);
       setLoginError(null);
       setLoginNotice(null);
+      // Busy stays on: the session swap unmounts the login screen, and
+      // resetting here could flash the idle button before it does.
     } catch (error) {
+      freshLoginRef.current = false;
+      setLoginBusy(false);
       setLoginError(error instanceof Error ? error.message : 'Unable to sign in.');
     }
   }
 
   async function handleLogout() {
     signedOutRef.current = true;
+    freshLoginRef.current = false;
+    setShowWelcome(false);
+    setLoginBusy(false);
     setSession(null);
     setLoginError(null);
     setLoginNotice(null);
@@ -269,6 +301,7 @@ function App() {
           <ForgotPasswordPage onBack={backToLogin} />
         ) : (
           <LoginPage
+            busy={loginBusy}
             onSubmit={handleLogin}
             error={loginError}
             notice={loginNotice}
@@ -282,14 +315,29 @@ function App() {
           />
         )
       ) : session.role === 'admin' ? (
-        <AdminDashboard onLogout={handleLogout} />
+        <motion.div
+          initial={showWelcome ? { opacity: 0, y: 16 } : false}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.55, delay: showWelcome ? 0.5 : 0, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <AdminDashboard onLogout={handleLogout} />
+        </motion.div>
       ) : session.role === 'host' ? (
-        <HostDashboard onLogout={handleLogout} />
+        <motion.div
+          initial={showWelcome ? { opacity: 0, y: 16 } : false}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.55, delay: showWelcome ? 0.5 : 0, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <HostDashboard onLogout={handleLogout} />
+        </motion.div>
       ) : session.role === 'deactivated-host' ? (
         <DeactivatedScreen onLogout={handleLogout} />
       ) : (
         <HostHome email={session.email} onLogout={handleLogout} />
       )}
+      <AnimatePresence>
+        {showWelcome ? <LoginSuccessOverlay key="welcome" /> : null}
+      </AnimatePresence>
     </AppErrorBoundary>
   );
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowLeft, ArrowRight, Eye, EyeOff, Lock, Mail, PlayCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Eye, EyeOff, Loader2, Lock, Mail, PlayCircle } from 'lucide-react';
 import { AuthShell } from '@/components/AuthShell';
 import { LoginBulletin } from '@/components/LoginBulletin';
 import { FeatureShowcase } from '@/components/FeatureShowcase';
@@ -11,6 +11,7 @@ import { Notice } from '@/components/ui/Notice';
 import { mascotUrl } from '@/lib/themeAssets';
 
 interface LoginPageProps {
+  busy?: boolean;
   onSubmit: (email: string, password: string) => void;
   error: string | null;
   notice: string | null;
@@ -21,6 +22,7 @@ interface LoginPageProps {
 }
 
 export function LoginPage({
+  busy = false,
   onSubmit,
   error,
   notice,
@@ -100,9 +102,18 @@ export function LoginPage({
             {error ? <Notice tone="error">{error}</Notice> : null}
             {notice ? <Notice tone="success">{notice}</Notice> : null}
 
-            <Button type="submit" className="w-full">
-              Continue
-              <ArrowRight className="h-4 w-4" />
+            <Button type="submit" className="w-full" disabled={busy} aria-busy={busy}>
+              {busy ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Signing in…
+                </>
+              ) : (
+                <>
+                  Continue
+                  <ArrowRight className="h-4 w-4" />
+                </>
+              )}
             </Button>
           </form>
 
