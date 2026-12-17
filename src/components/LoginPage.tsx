@@ -104,7 +104,7 @@ export function LoginPage({
 
             <Button
               type="submit"
-              className="w-full !duration-100 !shadow-[0_4px_0_#232C20,0_12px_22px_-10px_rgba(35,44,32,0.5)] motion-safe:hover:-translate-y-px hover:!shadow-[0_5px_0_#232C20,0_16px_26px_-10px_rgba(35,44,32,0.5)] motion-safe:active:translate-y-[3px] active:!shadow-[0_1px_0_#232C20,0_5px_12px_-8px_rgba(35,44,32,0.5)] disabled:!translate-y-0 disabled:!shadow-[0_4px_0_#232C20]"
+              className="w-full !duration-150 !shadow-[0_10px_24px_-8px_rgba(60,60,60,0.35),0_4px_10px_-4px_rgba(60,60,60,0.25)] motion-safe:hover:-translate-y-0.5 hover:!shadow-[0_16px_32px_-8px_rgba(60,60,60,0.38),0_6px_14px_-4px_rgba(60,60,60,0.25)] motion-safe:active:translate-y-[2px] active:!shadow-[0_3px_8px_-4px_rgba(60,60,60,0.35)] disabled:!translate-y-0 disabled:!shadow-[0_10px_24px_-8px_rgba(60,60,60,0.35),0_4px_10px_-4px_rgba(60,60,60,0.25)]"
               disabled={busy}
               aria-busy={busy}
             >
