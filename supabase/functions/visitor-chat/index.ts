@@ -974,7 +974,31 @@ export function resolveBasketOps(
     }
 
     const { base, inside } = parseParenthetical(rest);
-    const detailParts = inside ? inside.split(';').map((part) => part.trim()) : [];
+    // The instructions show comma-separated options ("(size Large, +Extra
+    // cheese)") while the canonical separator is ';'. Accept both: split on
+    // ';' and on commas that introduce a known label, so combined options
+    // parse whichever separator the model used. A note segment keeps the
+    // rest of its chunk, so commas inside the note text ("less spicy, no
+    // coriander") never become separate options.
+    const detailParts: string[] = [];
+    if (inside) {
+      for (const chunk of inside.split(';')) {
+        const trimmed = chunk.trim();
+        if (!trimmed) continue;
+        if (/^note\b/i.test(trimmed)) {
+          detailParts.push(trimmed);
+          continue;
+        }
+        const noteIndex = trimmed.search(/,\s*note\s*:/i);
+        const head = noteIndex >= 0 ? trimmed.slice(0, noteIndex) : trimmed;
+        const tail = noteIndex >= 0 ? trimmed.slice(noteIndex + 1).trim() : null;
+        for (const piece of head.split(/,\s*(?=(?:size|variant|from variant|to variant|no)\b|\+)/i)) {
+          const part = piece.trim();
+          if (part) detailParts.push(part);
+        }
+        if (tail) detailParts.push(tail);
+      }
+    }
     // Word labels need a boundary: "note: extra spicy" must not also match the
     // "no <ingredient>" label just because it starts with "no".
     const detail = (label: string): string | null => {
@@ -1004,8 +1028,22 @@ export function resolveBasketOps(
     const variantLabel = variantRaw && NONE_LIKE_RE.test(variantRaw) ? null : variantRaw;
     const fromVariantLabel = fromVariantRaw && NONE_LIKE_RE.test(fromVariantRaw) ? null : fromVariantRaw;
     const noteText = detail('note');
-    const addOnNames = (detail('+') ? detail('+')!.split(',').map((s) => s.trim()).filter(Boolean) : []).slice(0, BASKET_MAX_ADDONS_PER_ITEM);
-    const noParts = (detail('no') ? detail('no')!.split(',').map((s) => s.trim()).filter(Boolean) : []);
+    // '+' and 'no' may repeat as separate parts ("+Extra cheese, +Extra
+    // shot"); collect every occurrence, not just the first.
+    const detailAll = (label: string): string[] =>
+      detailParts
+        .filter((part) => {
+          const lower = part.toLowerCase();
+          if (lower === label) return true;
+          if (label === '+') return lower.startsWith('+');
+          return lower.startsWith(`${label} `) || lower.startsWith(`${label}:`);
+        })
+        .map((part) => part.slice(label.length).replace(/^\s*:\s*/, '').trim())
+        .filter(Boolean);
+    const addOnNames = detailAll('+')
+      .flatMap((value) => value.split(',').map((s) => s.trim()).filter(Boolean))
+      .slice(0, BASKET_MAX_ADDONS_PER_ITEM);
+    const noParts = detailAll('no').flatMap((value) => value.split(',').map((s) => s.trim()).filter(Boolean));
 
     // Ambiguity check: exact matches win, otherwise any containment overlap is
     // resolved to a clarification rather than a guess.
@@ -1103,12 +1141,22 @@ export function resolveBasketOps(
     if (removedIngredients.length !== noParts.length) continue;
 
     const addOnRows: DishRow[] = [];
+    const addOnMenu = menu.filter((row) => (row.section ?? '').toLowerCase() === 'add_on');
     for (const name of addOnNames) {
-      const addOn = menu.find(
-        (row) =>
-          (row.section ?? '').toLowerCase() === 'add_on' &&
-          row.name.trim().toLowerCase() === name.trim().toLowerCase()
-      );
+      const needle = name.trim().toLowerCase();
+      // Exact match wins; a reworded model phrasing ("extra cheese" for
+      // "Extra Cheese Slice") falls back to the same containment rule
+      // variants use — but only when exactly one add-on matches, so an
+      // ambiguous name never silently adds the wrong add-on.
+      const containmentMatches = needle
+        ? addOnMenu.filter((row) => {
+            const rowName = row.name.trim().toLowerCase();
+            return rowName.length > 2 && (rowName.includes(needle) || needle.includes(rowName));
+          })
+        : [];
+      const addOn =
+        addOnMenu.find((row) => row.name.trim().toLowerCase() === needle) ??
+        (containmentMatches.length === 1 ? containmentMatches[0] : undefined);
       if (!addOn) {
         notes.push(`There is no add-on called "${name}".`);
         break;
