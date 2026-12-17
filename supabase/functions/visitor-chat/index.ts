@@ -421,6 +421,7 @@ function buildMenuContext(
   dishes: DishRow[],
   optionsByDish: Map<string, ServingOptionRow[]>,
   variantsByDish: Map<string, VariantRow[]>,
+  ingredientsByDish: Map<string, RemovableIngredientRow[]>,
   currency = 'SEK'
 ): string {
   if (dishes.length === 0) return 'This restaurant has not saved any dishes yet.';
@@ -450,6 +451,10 @@ function buildMenuContext(
             : '';
           lines.push(`  - ${variant.name}${extra}`);
         }
+      }
+      const removable = (ingredientsByDish.get(dish.id) ?? []).filter((ingredient) => ingredient.is_active);
+      if (removable.length > 0) {
+        lines.push(`Removable ingredients (guest may ask to leave out): ${removable.map((ingredient) => ingredient.label).join(', ')}`);
       }
       if (dish.description) lines.push(`Description: ${dish.description}`);
       if (dish.ingredients) lines.push(`Ingredients: ${dish.ingredients}`);
@@ -655,13 +660,13 @@ function extractDirectives(text: string): {
   let checkoutDirective: string | null = null;
   const basketDirectives: string[] = [];
   for (const line of text.split('\n')) {
-    const cardMatch = line.match(/^\s*(?:\*\*)?CARDS(?:\*\*)?\s*:\s*(.*)$/i);
-    const followMatch = line.match(/^\s*(?:\*\*)?FOLLOWUP(?:\*\*)?\s*:\s*(.*)$/i);
-    const suggestMatch = line.match(/^\s*(?:\*\*)?SUGGESTIONS(?:\*\*)?\s*:\s*(.*)$/i);
-    const comboMatch = line.match(/^\s*(?:\*\*)?COMBOS(?:\*\*)?\s*:\s*(.*)$/i);
-    const headingMatch = line.match(/^\s*(?:\*\*)?HEADINGS(?:\*\*)?\s*:\s*(.*)$/i);
-    const basketMatch = line.match(/^\s*(?:\*\*)?BASKET(?:\*\*)?\s*:\s*(.*)$/i);
-    const checkoutMatch = line.match(/^\s*(?:\*\*)?CHECKOUT(?:\*\*)?\s*:\s*(.*)$/i);
+    const cardMatch = line.match(/^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?(?:\*\*)?CARDS(?:\*\*)?\s*:\s*(.*)$/i);
+    const followMatch = line.match(/^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?(?:\*\*)?FOLLOWUP(?:\*\*)?\s*:\s*(.*)$/i);
+    const suggestMatch = line.match(/^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?(?:\*\*)?SUGGESTIONS(?:\*\*)?\s*:\s*(.*)$/i);
+    const comboMatch = line.match(/^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?(?:\*\*)?COMBOS(?:\*\*)?\s*:\s*(.*)$/i);
+    const headingMatch = line.match(/^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?(?:\*\*)?HEADINGS(?:\*\*)?\s*:\s*(.*)$/i);
+    const basketMatch = line.match(/^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?(?:\*\*)?BASKET(?:\*\*)?\s*:\s*(.*)$/i);
+    const checkoutMatch = line.match(/^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?(?:\*\*)?CHECKOUT(?:\*\*)?\s*:\s*(.*)$/i);
     if (cardMatch) {
       cardsDirective = cardMatch[1].replace(/\*\*/g, '').trim();
     } else if (comboMatch) {
@@ -871,7 +876,16 @@ function matchVariant(dishId: string, name: string | undefined, variantsByDish: 
 function matchRemovableIngredient(dishId: string, label: string, ingredientsByDish: Map<string, RemovableIngredientRow[]>): RemovableIngredientRow | null {
   const ingredients = (ingredientsByDish.get(dishId) ?? []).filter((i) => i.is_active);
   const needle = label.trim().toLowerCase();
-  return ingredients.find((i) => i.label.trim().toLowerCase() === needle) ?? null;
+  if (!needle) return null;
+  // Exact match wins; a reworded model phrasing falls back to containment,
+  // but only when exactly one ingredient matches, so an ambiguous label
+  // never silently removes the wrong ingredient.
+  const containmentMatches = ingredients.filter((i) => {
+    const name = i.label.trim().toLowerCase();
+    return name.length > 2 && (name.includes(needle) || needle.includes(name));
+  });
+  return ingredients.find((i) => i.label.trim().toLowerCase() === needle)
+    ?? (containmentMatches.length === 1 ? containmentMatches[0] : null);
 }
 
 /**
@@ -1682,7 +1696,7 @@ Deno.serve(async (req: Request) => {
     const basketContext = buildBasketContext(basketItems, restaurantCurrency);
     const basketBlock = basketContext ? `\n\n${basketContext}\n\n` : '';
 
-    const menuContextText = buildMenuContext(menu, optionsByDish, variantsByDish, restaurantCurrency);
+    const menuContextText = buildMenuContext(menu, optionsByDish, variantsByDish, ingredientsByDish, restaurantCurrency);
     const comboBlock = buildComboContext(combos, restaurantCurrency);
     const savedMenuBlock = `--- SAVED MENU ---\n${menuContextText}${comboBlock ? `\n\n${comboBlock}` : ''}`;
     const requestBody: Record<string, unknown> = {
@@ -1892,9 +1906,28 @@ Deno.serve(async (req: Request) => {
     const naturalUpdate = changeRequested
       ? resolveNaturalBasketUpdate(message ?? '', basketItems, menu, optionsByDish, variantsByDish, history)
       : { ops: [], notes: [] };
-    const basketResolution = naturalUpdate.ops.length > 0 || naturalUpdate.notes.length > 0
-      ? naturalUpdate
-      : modelBasketResolution;
+    // A natural size/variant update must not swallow the rest of the guest's
+    // request: keep model operations for other dishes (e.g. "change it to
+    // 250 ml and add a croissant"), and drop only model operations that
+    // target the same dish the natural update already handled, where they
+    // would duplicate or conflict with it.
+    const naturalDishIds = new Set(
+      naturalUpdate.ops.map((op) => op.dishId).filter((id): id is string => Boolean(id))
+    );
+    const mergedModelOps = modelBasketResolution.ops.filter(
+      (op) => op.action !== 'clear' && !(op.dishId && naturalDishIds.has(op.dishId))
+    );
+    const basketResolution = naturalUpdate.ops.length > 0
+      ? {
+          ops: [...naturalUpdate.ops, ...mergedModelOps],
+          notes: [
+            ...naturalUpdate.notes,
+            ...(mergedModelOps.length > 0 ? modelBasketResolution.notes : []),
+          ],
+        }
+      : naturalUpdate.notes.length > 0
+        ? naturalUpdate
+        : modelBasketResolution;
     const safeReply =
       changeRequested && basketResolution.ops.length === 0 && replyClaimsBasketSuccess(reply)
         ? 'I could not change your basket because the requested basket operation was not accepted. Please try the request again.'
