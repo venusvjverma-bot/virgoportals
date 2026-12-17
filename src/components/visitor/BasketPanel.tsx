@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Clock, Minus, Plus, ShoppingBag, Trash2, X, ArrowRight } from 'lucide-react';
+import { Clock, Minus, Pencil, Plus, ShoppingBag, Trash2, X, ArrowRight } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { basketLineKey, groupAddOns } from '@/lib/basketLine';
 import { formatMinor, parsePriceToMinor, formatPriceInput } from '@/lib/currency';
@@ -137,9 +137,10 @@ export function BasketPanel({
                           type="button"
                           onClick={() => onEditItem(item)}
                           aria-label={`Edit ${item.name}`}
-                          className="block max-w-full truncate text-left underline-offset-2 transition-colors duration-200 hover:text-olive-700 hover:underline"
+                          className="inline-flex max-w-full items-center gap-1.5 text-left transition-colors duration-200 hover:text-olive-700"
                         >
-                          {item.name}
+                          <span className="truncate underline decoration-[#F0A35E] decoration-1 underline-offset-4">{item.name}</span>
+                          <Pencil aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[#F0A35E]" />
                         </button>
                       ) : (
                         item.name
