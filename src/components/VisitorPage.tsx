@@ -52,13 +52,13 @@ interface ChatMessage {
   dishes: Dish[];
   combos?: VisitorCombo[];
   sectionHeadings?: Record<string, string> | null;
-  pendingUpdate?: ChatBasketOp | null;
+  pendingUpdate?: ChatBasketOp[] | null;
   updateApplied?: boolean;
 }
 
-/** A held change to an existing basket line: applied only after the guest confirms. */
+/** Held changes to existing basket lines: applied only after the guest confirms. */
 interface PendingBasketUpdate {
-  op: ChatBasketOp;
+  ops: ChatBasketOp[];
   messageId: string | null;
 }
 
@@ -182,9 +182,19 @@ function matchBasketLine(basket: BasketItem[], op: ChatBasketOp, servingOptionId
     if (op.variantName && item.variantName !== op.variantName) return false;
     // Only constrain dimensions the op actually named: an op with no add-ons /
     // removed ingredients matches lines that have them (the guest did not
-    // specify a configuration there).
-    if ((op.addOns?.length ?? 0) > 0 && basketLineKey(item) !== opKey) return false;
-    if ((op.removedIngredientIds?.length ?? 0) > 0 && basketLineKey(item) !== opKey) return false;
+    // specify a configuration there). The note and variant dimensions are
+    // normalised the same way, so a line carrying a note (or a variant the
+    // op did not name) still matches when its add-ons / removed ingredients
+    // are the ones the op specified.
+    const itemKey = basketLineKey({
+      removedIngredientIds: item.removedIngredientIds ?? [],
+      additionalRequest: op.additionalRequest ? item.additionalRequest ?? '' : '',
+      comboSelections: item.comboSelections,
+      variantId: op.variantId ? item.variantId : undefined,
+      addOns: item.addOns,
+    });
+    if ((op.addOns?.length ?? 0) > 0 && itemKey !== opKey) return false;
+    if ((op.removedIngredientIds?.length ?? 0) > 0 && itemKey !== opKey) return false;
     return true;
   });
 }
@@ -707,8 +717,8 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
       // the assistant proposes the change and the guest confirms before the
       // basket moves. Adds, removals and clears stay immediate.
       const ops = result.basketOps?.ops ?? [];
-      const heldOp = ops.find((op) => op.action === 'set' || op.action === 'switch') ?? null;
-      const immediateOps = heldOp ? ops.filter((op) => op !== heldOp) : ops;
+      const heldOps = ops.filter((op) => op.action === 'set' || op.action === 'switch');
+      const immediateOps = ops.filter((op) => op.action !== 'set' && op.action !== 'switch');
       const opNotes = applyChatOps({ ops: immediateOps, notes: result.basketOps?.notes ?? [] });
       const botMessage: ChatMessage = {
         id: crypto.randomUUID(),
@@ -717,7 +727,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
         dishes: result.dishes ?? [],
         combos: result.combos ?? [],
         sectionHeadings: result.sectionHeadings ?? null,
-        pendingUpdate: heldOp ?? null,
+        pendingUpdate: heldOps.length > 0 ? heldOps : null,
         updateApplied: false,
       };
       const newMessages = [...transcriptRef.current, botMessage];
@@ -740,8 +750,8 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
       }
       transcriptRef.current = newMessages;
       setMessages(newMessages);
-      setPendingUpdate(heldOp ? { op: heldOp, messageId: botMessage.id } : null);
-      setCheckoutOffer(result.checkoutOffer === true && !heldOp);
+      setPendingUpdate(heldOps.length > 0 ? { ops: heldOps, messageId: botMessage.id } : null);
+      setCheckoutOffer(result.checkoutOffer === true && heldOps.length === 0);
       if (opNotes.length > 0) {
         appendBotNote(opNotes.map((note) => `- ${note}`).join('\n'));
       }
@@ -975,7 +985,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     const pending = pendingUpdate;
     if (!pending) return;
     setPendingUpdate(null);
-    const opNotes = applyChatOps({ ops: [pending.op], notes: [] });
+    const opNotes = applyChatOps({ ops: pending.ops, notes: [] });
     if (pending.messageId) {
       transcriptRef.current = transcriptRef.current.map((message) =>
         message.id === pending.messageId ? { ...message, pendingUpdate: null, updateApplied: true } : message
@@ -1535,11 +1545,11 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
                 showUpdateProposal={
                   message.role === 'bot' &&
                   pendingUpdate?.messageId === message.id &&
-                  pendingUpdate.op !== null
+                  pendingUpdate.ops.length > 0
                 }
                 onUpdateLabel={
                   pendingUpdate
-                    ? describeBasketUpdate(pendingUpdate.op, basket)
+                    ? pendingUpdate.ops.map((op) => describeBasketUpdate(op, basket)).join(' ')
                     : ''
                 }
                 onConfirmUpdate={handleConfirmPendingUpdate}
