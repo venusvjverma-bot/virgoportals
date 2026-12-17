@@ -36,6 +36,26 @@ const SUPPORTED_LANGUAGES = new Set([
   'Polski', 'Suomi', 'Türkçe', '日本語', 'Русский',
 ]);
 
+// English name for each supported native label, so the language rule can
+// name the guest's language both ways and leave no room for doubt.
+const LANGUAGE_ENGLISH_NAMES: Record<string, string> = {
+  English: 'English',
+  Svenska: 'Swedish',
+  '中文': 'Chinese',
+  'हिन्दी': 'Hindi',
+  'العربية': 'Arabic',
+  'Español': 'Spanish',
+  'Français': 'French',
+  Deutsch: 'German',
+  Italiano: 'Italian',
+  'Português': 'Portuguese',
+  Polski: 'Polish',
+  Suomi: 'Finnish',
+  'Türkçe': 'Turkish',
+  '日本語': 'Japanese',
+  'Русский': 'Russian',
+};
+
 interface ModelConfig {
   provider?: string;
   apiKey?: string;
@@ -1690,8 +1710,30 @@ Deno.serve(async (req: Request) => {
     const resourceBlock = resourceContext ? `${resourceContext}\n\n` : '';
     const timeContext = buildRestaurantTimeContext(restaurantTimezone);
     const timeBlock = timeContext ? `${timeContext}\n\n` : '';
-    const langInstruction = validLanguage
-      ? `\nAlways respond to the guest in ${validLanguage}, regardless of what language they type in.`
+    // The guest picked this language in the selector, so it is the first
+    // priority for the whole chat: stated first in the prompt and repeated
+    // last, because one line buried between the English instructions and
+    // the English menu was being ignored. Only an explicit request in the
+    // chat itself may change it.
+    const langLabel = validLanguage
+      ? LANGUAGE_ENGLISH_NAMES[validLanguage] === validLanguage
+        ? validLanguage
+        : `${LANGUAGE_ENGLISH_NAMES[validLanguage]} (${validLanguage})`
+      : '';
+    const langBlock = validLanguage
+      ? `LANGUAGE RULE \u2014 FIRST PRIORITY: The guest selected ${langLabel} as their chat language. ` +
+        `Write every guest-visible word in ${validLanguage}: your reply, any follow-up question, ` +
+        `suggestion prompts, section headings, and clarifying questions. This rule outranks the ` +
+        `language of these instructions, the menu below, the conversation history, and the guest's ` +
+        `own typing \u2014 even if the guest writes in another language, keep replying in ${validLanguage}. ` +
+        `Change language only if the guest explicitly asks in the chat to switch to a different ` +
+        `language; from that reply onward, use the new language they asked for. Keep dish names ` +
+        `exactly as written in the menu, and keep the machine lines (CARDS:, BASKET:, FOLLOWUP:, ` +
+        `SUGGESTIONS:, HEADINGS:, COMBOS:, CHECKOUT:) and their labels in the exact format given ` +
+        `below \u2014 never translate those.\n\n`
+      : '';
+    const langReminder = validLanguage
+      ? `\nREMINDER: Reply in ${validLanguage} only, unless the guest explicitly asks in the chat to change language.`
       : '';
     const basketContext = buildBasketContext(basketItems, restaurantCurrency);
     const basketBlock = basketContext ? `\n\n${basketContext}\n\n` : '';
@@ -1710,14 +1752,14 @@ Deno.serve(async (req: Request) => {
             {
               role: 'system',
               content:
-                `${timeBlock}${resourceBlock}${systemPrompt}\n\n` +
+                `${langBlock}${timeBlock}${resourceBlock}${systemPrompt}\n\n` +
                 `You are generating suggestion bubbles for the guest based on the conversation so far ` +
                 `and the current contents of their basket. Do not write a chat reply, do not select ` +
                 `product cards, and do not include CARDS or FOLLOWUP lines.\n\n` +
                 `${suggestionsInstructions()}\n\n` +
-                `${langInstruction}\n\n` +
                 `${savedMenuBlock}` +
-                basketBlock,
+                basketBlock +
+                langReminder,
             },
             ...history,
             {
@@ -1730,7 +1772,7 @@ Deno.serve(async (req: Request) => {
             {
               role: 'system',
               content:
-                `${timeBlock}${resourceBlock}${systemPrompt}\n\nYou may only use the menu below. ` +
+                `${langBlock}${timeBlock}${resourceBlock}${systemPrompt}\n\nYou may only use the menu below. ` +
                 `You can change the guest's basket with the BASKET lines below, but never take payments ` +
                 `and never collect guest or payment details. ` +
                 `If a guest asks for something not on the menu, say so politely. ` +
@@ -1738,9 +1780,9 @@ Deno.serve(async (req: Request) => {
                 `answer drink questions from the same list.\n\n` +
                 `${cardInstructions()}\n\n` +
                 `${basketInstructions()}\n\n` +
-                `${langInstruction}\n\n` +
                 `${savedMenuBlock}` +
-                basketBlock,
+                basketBlock +
+                langReminder,
             },
             ...history,
             { role: 'user', content: message },
