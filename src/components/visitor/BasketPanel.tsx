@@ -139,7 +139,7 @@ export function BasketPanel({
                           aria-label={`Edit ${item.name}`}
                           className="inline-flex max-w-full items-center gap-1.5 text-left transition-colors duration-200 hover:text-olive-700"
                         >
-                          <span className="truncate underline decoration-[#F0A35E] decoration-1 underline-offset-4">{item.name}</span>
+                          <span className="truncate underline decoration-[#F0A35E] decoration-2 underline-offset-4">{item.name}</span>
                           <Pencil aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[#F0A35E]" />
                         </button>
                       ) : (
