@@ -28,6 +28,23 @@
     overflow-x: clip;
   }
 
+  /* While the visitor chat shell is mounted, the page behind it must not
+     scroll or be dragged at all (iOS Chrome pans the whole container up
+     when the keyboard opens). The class is added/removed by VisitorPage,
+     so every other screen keeps its normal page scroll. */
+  html.chat-page-locked,
+  body.chat-page-locked {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  body.chat-page-locked {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+  }
+
   h1,
   h2,
   h3 {

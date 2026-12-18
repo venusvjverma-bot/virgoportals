@@ -207,7 +207,14 @@ function useVisibleHeight(ref: RefObject<HTMLDivElement>, active: boolean) {
     if (!node || !viewport) return;
 
     let lastHeight = -1;
+    let lastOffsetTop = -1;
     let inputFocused = false;
+
+    // Lock the page behind the chat shell so the whole container cannot be
+    // dragged up on iOS Chrome when the keyboard is open. Removed on unmount,
+    // so login and dashboards keep their normal page scroll.
+    document.documentElement.classList.add('chat-page-locked');
+    document.body.classList.add('chat-page-locked');
 
     const apply = () => {
       // iOS Safari never resizes the layout viewport for the keyboard; it pans
@@ -216,9 +223,18 @@ function useVisibleHeight(ref: RefObject<HTMLDivElement>, active: boolean) {
       // is no content to scroll — snap the page back while the input is focused.
       if (inputFocused && (window.scrollX !== 0 || window.scrollY !== 0)) window.scrollTo(0, 0);
       const height = Math.round(viewport.height);
-      if (height === lastHeight) return;
-      lastHeight = height;
-      node.style.height = `${height}px`;
+      if (height !== lastHeight) {
+        lastHeight = height;
+        node.style.height = `${height}px`;
+      }
+      // When iOS pans the visual viewport for the keyboard, follow it so the
+      // shell stays glued to the visible screen instead of being dragged with
+      // the page. Cleared when there is no pan, so nothing changes normally.
+      const offsetTop = Math.round(viewport.offsetTop);
+      if (offsetTop !== lastOffsetTop) {
+        lastOffsetTop = offsetTop;
+        node.style.transform = offsetTop > 0 ? `translateY(${offsetTop}px)` : '';
+      }
     };
 
     const handleFocusIn = (event: FocusEvent) => {
@@ -246,7 +262,10 @@ function useVisibleHeight(ref: RefObject<HTMLDivElement>, active: boolean) {
       window.removeEventListener('scroll', apply);
       window.removeEventListener('focusin', handleFocusIn);
       window.removeEventListener('focusout', handleFocusOut);
+      document.documentElement.classList.remove('chat-page-locked');
+      document.body.classList.remove('chat-page-locked');
       node.style.height = '';
+      node.style.transform = '';
     };
   }, [ref, active]);
 }
