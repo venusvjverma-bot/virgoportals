@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowLeft, ArrowRight, Eye, EyeOff, Loader2, Lock, Mail, PlayCircle, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, Eye, EyeOff, Loader2, Lock, Mail, PlayCircle, X } from 'lucide-react';
 import { AuthShell } from '@/components/AuthShell';
 import { LoginBulletin } from '@/components/LoginBulletin';
 import { FeatureShowcase } from '@/components/FeatureShowcase';
@@ -37,6 +37,23 @@ export function LoginPage({
   const [showAboutUs, setShowAboutUs] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
+  // Letter-slot error presentation: slides out over 600ms on failure,
+  // slides back in over 300ms when the error clears (typing). UI only —
+  // the error state itself is owned by App and unchanged.
+  const [letterState, setLetterState] = useState<'hidden' | 'in' | 'out'>('hidden');
+  const letterStateRef = useRef(letterState);
+  letterStateRef.current = letterState;
+  useEffect(() => {
+    if (error) {
+      setLetterState('in');
+      return;
+    }
+    if (letterStateRef.current === 'in') {
+      setLetterState('out');
+      const timer = window.setTimeout(() => setLetterState('hidden'), 300);
+      return () => window.clearTimeout(timer);
+    }
+  }, [error]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -62,7 +79,7 @@ export function LoginPage({
                     type="email"
                     autoComplete="email"
                     placeholder="you@restaurant.com"
-                    className="pl-10"
+                    className={`pl-10${error ? ' !ring-2 !ring-error-300' : ''}`}
                     value={email}
                     onChange={(event) => {
                       setEmail(event.target.value);
@@ -82,7 +99,7 @@ export function LoginPage({
                     type={showPassword ? 'text' : 'password'}
                     autoComplete="current-password"
                     placeholder="Enter your password"
-                    className="pl-10 pr-10"
+                    className={`pl-10 pr-10${error ? ' !ring-2 !ring-error-300' : ''}`}
                     value={password}
                     onChange={(event) => {
                       setPassword(event.target.value);
@@ -109,7 +126,22 @@ export function LoginPage({
               ) : null}
             </div>
 
-            {error ? <Notice tone="error">{error}</Notice> : null}
+            {letterState !== 'hidden' ? (
+              <div
+                className={`letter-slot overflow-hidden ${letterState === 'in' ? 'letter-slot--in' : 'letter-slot--out'}`}
+                aria-hidden={letterState === 'out'}
+              >
+                <div
+                  role="alert"
+                  className={`flex h-[46px] items-center gap-2.5 rounded-xl bg-error-50 px-4 text-sm font-medium text-error-700 ring-1 ring-inset ring-error-200 shadow-soft ${
+                    letterState === 'in' ? 'animate-letter-in' : 'animate-letter-out'
+                  }`}
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0 text-error-500" />
+                  <span className="whitespace-nowrap">Invalid email or password</span>
+                </div>
+              </div>
+            ) : null}
             {notice ? <Notice tone="success">{notice}</Notice> : null}
 
             <Button
