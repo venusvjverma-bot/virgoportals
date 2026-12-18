@@ -100,7 +100,7 @@ export function HostShell({
   }, [notificationsOpen]);
 
   return (
-    <div className="min-h-screen bg-cream-100">
+    <div className="min-h-screen overflow-x-clip bg-cream-100">
       <style>{`@keyframes vp-bell-ring { 0%,100% { transform: rotate(0); } 15% { transform: rotate(16deg); } 30% { transform: rotate(-14deg); } 45% { transform: rotate(10deg); } 60% { transform: rotate(-7deg); } 75% { transform: rotate(3deg); } } .vp-bell-ring { animation: vp-bell-ring .8s ease-in-out; transform-origin: 50% 12%; } .vp-notification-dropdown { overscroll-behavior: contain; } @media (max-width: 639px) { .vp-notification-dropdown { position: fixed; top: 4.5rem; left: 1rem; right: 1rem; width: auto; max-height: calc(100dvh - 6rem); margin-top: 0; } }`}</style>
       {navOpen ? (
         <button
@@ -149,7 +149,7 @@ export function HostShell({
         </nav>
       </aside>
 
-      <div className="lg:pl-72">
+      <div className="min-w-0 max-w-full overflow-x-clip lg:pl-72">
         <header className="sticky top-0 z-20 border-b border-cream-200 bg-cream-100/85 backdrop-blur">
           <div className="flex items-center justify-between gap-4 px-5 py-4 sm:px-8">
             <div className="flex items-center gap-3">
@@ -222,8 +222,8 @@ export function HostShell({
           </div>
         </header>
 
-        <main className="px-5 py-7 sm:px-8 sm:py-9">
-          <div className="mx-auto max-w-5xl">
+        <main className="min-w-0 max-w-full overflow-x-clip px-5 py-7 sm:px-8 sm:py-9">
+          <div className="mx-auto min-w-0 max-w-5xl">
             {heading.title ? (
               <div className="mb-7">
                 {active === 'dashboard' ? <p className="mb-2 text-xs text-ink-faint">{formatDashboardDateTime(currentTime, restaurantTimezone)}</p> : null}
