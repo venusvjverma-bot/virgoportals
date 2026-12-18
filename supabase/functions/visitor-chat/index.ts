@@ -1731,7 +1731,8 @@ Deno.serve(async (req: Request) => {
         : `${LANGUAGE_ENGLISH_NAMES[validLanguage]} (${validLanguage})`
       : '';
     const langBlock = validLanguage
-      ? `LANGUAGE RULE \u2014 FIRST PRIORITY: The guest selected ${langLabel} as their chat language. ` +
+      ? `LANGUAGE RULE \u2014 FIRST PRIORITY: Present the welcome message in ${langLabel} and continue in ${langLabel} ` +
+        `until the user explicitly asks to change the language. The guest selected ${langLabel} as their chat language. ` +
         `Write every guest-visible word in ${validLanguage}: your reply, any follow-up question, ` +
         `suggestion prompts, section headings, and clarifying questions. ` +
         `${LANGUAGE_SCRIPT_NOTES[validLanguage] ?? ''}` +
