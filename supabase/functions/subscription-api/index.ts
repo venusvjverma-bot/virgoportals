@@ -441,6 +441,12 @@ async function handleStripeBillingWebhook(event: Record<string, unknown>, supaba
 
   // ── Successful recurring payment (renewal) ──
   if (eventType === 'invoice.paid' || eventType === 'invoice.payment_succeeded') {
+    // Stripe sends BOTH events for the same renewal invoice. invoice.paid is
+    // the authoritative processing point; payment_succeeded for the same
+    // invoice is dropped here so one charge can never allocate twice.
+    if (eventType === 'invoice.payment_succeeded') {
+      return json({ received: true, ignored_reason: 'invoice.payment_succeeded (processed via invoice.paid)' });
+    }
     const invoice = object as {
       id?: string;
       customer?: string | null;
@@ -677,7 +683,7 @@ async function handleStripeWebhook(event: Record<string, unknown>, supabase: Db)
 
   if (meta.kind === 'subscription') {
     // Initial subscription purchase. On success: create or reset the
-    // host_subscriptions row and allocate cycle-1 credits through the REAL
+    // host_subscriptions row and allocate cycle-N credits through the REAL
     // activation path. On failure: mark payment_failed without allocating.
     const { data: pkg } = await supabase
       .from('subscription_packages')
@@ -695,9 +701,6 @@ async function handleStripeWebhook(event: Record<string, unknown>, supabase: Db)
       return json({ received: true, already_active: true });
     }
 
-    const { data: emailData } = await supabase.auth.getUser((await getBearerToken(new Request('https://x'))) ?? '');
-    void emailData; // not available in webhook context; the customer id comes from the session object
-
     const sessionObject = (event.data as { object?: Record<string, unknown> }).object ?? {};
     const customerId = (sessionObject.customer as string | null) ?? null;
     const subscriptionId = (sessionObject.subscription as string | null) ?? null;
@@ -712,9 +715,19 @@ async function handleStripeWebhook(event: Record<string, unknown>, supabase: Db)
       return json({ received: true });
     }
 
+    // Re-purchase continues the cycle sequence (max existing + 1); a fresh
+    // subscription starts at cycle 1. Hardcoding 1 collided with the old
+    // succeeded cycle-1 row after an expiry, blocking credit allocation.
+    let initialCycle = 1;
+    if (existing) {
+      initialCycle = await nextCycleNumber(supabase, String((existing as { id: string }).id));
+    }
+
     // Record the customer id on the subscription row and reset any stale
     // state from the replaced record (old schedule, cancellation, expiry) so
-    // the new purchase starts clean — mirroring the test-mode reset.
+    // the new purchase starts clean — mirroring the test-mode reset. The
+    // billing anchor is re-anchored to the purchase day so the new period
+    // renews on the right date.
     if (existing) {
       await supabase
         .from('host_subscriptions')
@@ -729,6 +742,8 @@ async function handleStripeWebhook(event: Record<string, unknown>, supabase: Db)
           provider: STRIPE_PROVIDER,
           provider_subscription_ref: subscriptionId,
           provider_customer_ref: customerId,
+          billing_anchor_day: new Date().getUTCDate(),
+          period_start: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         })
         .eq('id', (existing as { id: string }).id);
@@ -753,7 +768,7 @@ async function handleStripeWebhook(event: Record<string, unknown>, supabase: Db)
     const { data: alloc, error: allocError } = await supabase.rpc('allocate_subscription_credits', {
       p_restaurant_id: meta.restaurant_id,
       p_package_id: (pkg as { id: string }).id,
-      p_cycle_number: 1,
+      p_cycle_number: initialCycle,
       p_provider_payment_ref: `pi_${customerId ?? 'cs'}_1_${eventId}`,
       // The charged total already includes VAT; record the exact split.
       p_vat_cents: amount !== null ? Math.round(amount / 5) : null,
