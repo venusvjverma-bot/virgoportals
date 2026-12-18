@@ -242,7 +242,7 @@ export function SubscriptionView({ portal }: SubscriptionViewProps) {
   }
 
   return (
-    <div className="mt-6 min-w-0 max-w-full space-y-6">
+    <div className="mt-6 min-w-0 max-w-full space-y-6 overflow-x-clip">
       <h2 className="font-display text-xl font-semibold tracking-tight text-ink">Subscription</h2>
 
       {error ? (
@@ -290,7 +290,7 @@ export function SubscriptionView({ portal }: SubscriptionViewProps) {
         </div>
 
         {sub ? (
-          <dl className="mt-5 grid gap-4 border-t pt-5 sm:grid-cols-3" style={{ borderColor: '#E5DED3' }}>
+          <dl className="mt-5 grid min-w-0 gap-4 border-t pt-5 sm:grid-cols-3 [&>*]:min-w-0" style={{ borderColor: '#E5DED3' }}>
             <div>
               <dt className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-ink-faint">
                 <CalendarDays className="h-3.5 w-3.5" /> Next renewal
@@ -338,7 +338,7 @@ export function SubscriptionView({ portal }: SubscriptionViewProps) {
             ? 'Changes take effect at your next renewal. Your current plan stays active until then — nothing is charged now.'
             : 'Choose a package and click Buy — payment completes through Stripe and your plan activates immediately after checkout.'}
         </p>
-        <div className="mt-4 grid gap-4 sm:grid-cols-3">
+        <div className="mt-4 grid min-w-0 gap-4 sm:grid-cols-3 [&>*]:min-w-0">
           {packages.map((pkg) => {
             const isCurrent = hasActivePaid && pkg.code === currentCode && !sub?.cancelAtPeriodEnd;
             const isScheduled = hasActivePaid && pkg.code === scheduledCode;
@@ -457,7 +457,7 @@ export function SubscriptionView({ portal }: SubscriptionViewProps) {
           </p>
         )}
 
-        <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-4 grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-4 [&>*]:min-w-0">
           {topupPackages.map((pkg) => (
             <div
               key={pkg.code}
