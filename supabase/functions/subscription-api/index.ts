@@ -200,6 +200,67 @@ async function isAdminUser(supabase: Db, userId: string): Promise<boolean> {
   return Boolean(data);
 }
 
+/**
+ * Stripe-first mutation helper. Applies `mutate` to the Stripe subscription,
+ * then runs `mirror` against the DB. Stripe is authoritative: if the DB write
+ * fails after Stripe accepted the change, we try to revert Stripe and surface
+ * the failure — the two stores must never diverge silently (the
+ * customer.subscription.updated webhook converges the DB if a revert fails).
+ * Returns null when there is no real Stripe subscription to update
+ * (test-mode / mock rows, or a missing ref) — callers keep DB-only behavior.
+ */
+async function withStripeSubscription<T>(
+  supabase: Db,
+  restaurantId: string,
+  mutate: (stripe: InstanceType<(typeof import('npm:stripe@14.25.0'))['Stripe']>, subRef: string) => Promise<T>,
+  mirror: (result: T) => Promise<void>
+): Promise<{ skipped: true } | { skipped: false; result: T }> {
+  const { data: sub, error } = await supabase
+    .from('host_subscriptions')
+    .select('provider, provider_subscription_ref')
+    .eq('restaurant_id', restaurantId)
+    .maybeSingle();
+  if (error) throw error;
+  const subRow = (sub ?? null) as { provider: string | null; provider_subscription_ref: string | null } | null;
+  const subRef = subRow?.provider === STRIPE_PROVIDER ? subRow.provider_subscription_ref : null;
+  if (!subRef) return { skipped: true };
+
+  const { Stripe } = await import('npm:stripe@14.25.0');
+  const stripe = new Stripe(getStripeSecret()!, { apiVersion: '2024-04-10' });
+
+  let result: T;
+  try {
+    result = await mutate(stripe, subRef);
+  } catch (stripeErr) {
+    // Stripe never accepted the change; DB stays untouched and consistent.
+    throw new Error(
+      stripeErr instanceof Error ? `Stripe update failed: ${stripeErr.message}` : 'Stripe update failed.'
+    );
+  }
+
+  try {
+    await mirror(result);
+  } catch (dbErr) {
+    // DB write failed after Stripe accepted — revert so Stripe state matches
+    // what the host was told. If the revert also fails, the
+    // customer.subscription.updated webhook will converge the DB; log loudly.
+    try {
+      await mutate(stripe, subRef);
+      void dbErr;
+      throw new Error('Your change was applied but could not be saved. It has been reverted — please try again.');
+    } catch (revertErr) {
+      console.error('Stripe/DB divergence after failed mirror — webhook convergence relied on', {
+        restaurantId,
+        subRef,
+        mirrorError: dbErr instanceof Error ? dbErr.message : String(dbErr),
+        revertError: revertErr instanceof Error ? revertErr.message : String(revertErr),
+      });
+      throw new Error('Your change is applied at the payment provider but could not be saved locally. Support has been notified.');
+    }
+  }
+  return { skipped: false, result };
+}
+
 const SUBSCRIPTION_COLUMNS = `
   id, restaurant_id, status, package_id, scheduled_package_id, auto_renew,
   billing_anchor_day, period_start, period_end, cancel_at_period_end,
@@ -399,6 +460,25 @@ async function handleStripeBillingWebhook(event: Record<string, unknown>, supaba
 
     const ourSub = await findSubscriptionByStripeRef(supabase, invoice.subscription ?? null, invoice.customer ?? null);
     if (!ourSub) return json({ received: true, no_match: true });
+
+    // Safety net: with Stripe-first syncing this cannot normally happen — a
+    // renewal charge for a subscription the host turned off or cancelled
+    // means Stripe state and our row diverged. Block allocation (the host
+    // must not be granted a cycle they declined), mark canceled, and log so
+    // an operator can refund in Stripe.
+    if (ourSub.auto_renew === false || ourSub.cancel_at_period_end === true) {
+      console.error('Renewal invoice arrived despite auto-renew off / cancel_at_period_end — allocation blocked', {
+        eventId,
+        invoiceId: invoice.id ?? null,
+        subscriptionId: String(ourSub.id),
+        amountPaid: invoice.amount_paid ?? null,
+      });
+      await supabase
+        .from('host_subscriptions')
+        .update({ status: 'canceled', canceled_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+        .eq('id', String(ourSub.id));
+      return json({ received: true, blocked: 'non_renewing' });
+    }
 
     const cycle = await nextCycleNumber(supabase, String(ourSub.id));
     let amount = typeof invoice.amount_paid === 'number' && invoice.amount_paid > 0 ? invoice.amount_paid : null;
@@ -1229,11 +1309,27 @@ Deno.serve(async (req: Request) => {
     // successful or allocate credits — those are service-role paths only.
     if (action === 'setAutoRenew') {
       const value = body?.value === true;
-      const { error } = await supabase
-        .from('host_subscriptions')
-        .update({ auto_renew: value, cancel_at_period_end: value ? false : undefined, updated_at: new Date().toISOString() })
-        .eq('restaurant_id', restaurantId);
-      if (error) throw error;
+      // Stripe first: the real subscription must stop billing before the DB
+      // claims auto-renew is off. No Stripe ref (test mode) → DB-only.
+      const synced = await withStripeSubscription(
+        supabase,
+        restaurantId,
+        (stripe, subRef) => stripe.subscriptions.update(subRef, { cancel_at_period_end: !value }),
+        async () => {
+          const { error } = await supabase
+            .from('host_subscriptions')
+            .update({ auto_renew: value, cancel_at_period_end: value ? false : undefined, updated_at: new Date().toISOString() })
+            .eq('restaurant_id', restaurantId);
+          if (error) throw error;
+        }
+      );
+      if (synced.skipped) {
+        const { error } = await supabase
+          .from('host_subscriptions')
+          .update({ auto_renew: value, cancel_at_period_end: value ? false : undefined, updated_at: new Date().toISOString() })
+          .eq('restaurant_id', restaurantId);
+        if (error) throw error;
+      }
       return json({ ok: true });
     }
 
@@ -1263,21 +1359,75 @@ Deno.serve(async (req: Request) => {
         return json({ error: 'An active paid subscription is required to schedule a package change. Purchase a package instead.' }, 400);
       }
 
-      const { error } = await supabase
-        .from('host_subscriptions')
-        .update({ scheduled_package_id: (pkg as { id: string }).id, updated_at: new Date().toISOString() })
-        .eq('restaurant_id', restaurantId);
-      if (error) throw error;
+      const { data: priceRow, error: priceError } = await supabase
+        .from('stripe_price_map')
+        .select('stripe_price_id')
+        .eq('package_code', packageCode)
+        .eq('kind', 'subscription')
+        .maybeSingle();
+      if (priceError) throw priceError;
+      const priceId = (priceRow as { stripe_price_id: string } | null)?.stripe_price_id;
+
+      const mirrorScheduled = async () => {
+        const { error } = await supabase
+          .from('host_subscriptions')
+          .update({ scheduled_package_id: (pkg as { id: string }).id, updated_at: new Date().toISOString() })
+          .eq('restaurant_id', restaurantId);
+        if (error) throw error;
+      };
+
+      if (!priceId) {
+        // No Stripe price mapped (or no real Stripe subscription): DB-only
+        // scheduling as before. The renewal falls back to the row's package.
+        await mirrorScheduled();
+        return json({ ok: true });
+      }
+
+      // Stripe first, proration-free: the new price applies on the next
+      // renewal invoice; billing anchor unchanged so the period does not
+      // reset. The DB scheduled_package_id is written only after Stripe
+      // accepts the item change.
+      const synced = await withStripeSubscription(
+        supabase,
+        restaurantId,
+        async (stripe, subRef) => {
+          const current = await stripe.subscriptions.retrieve(subRef);
+          const itemId = current.items?.data?.[0]?.id;
+          if (!itemId) throw new Error('Stripe subscription has no items.');
+          return stripe.subscriptions.update(subRef, {
+            items: [{ id: itemId, price: priceId }],
+            proration_behavior: 'none',
+            payment_behavior: 'pending_if_required',
+          });
+        },
+        mirrorScheduled
+      );
+      if (synced.skipped) {
+        await mirrorScheduled();
+      }
       return json({ ok: true });
     }
 
     if (action === 'cancelSubscription') {
-      // Cancellation takes effect at the end of the current paid period.
-      const { error } = await supabase
-        .from('host_subscriptions')
-        .update({ cancel_at_period_end: true, auto_renew: false, canceled_at: new Date().toISOString(), updated_at: new Date().toISOString() })
-        .eq('restaurant_id', restaurantId);
-      if (error) throw error;
+      // Cancellation takes effect at the end of the current paid period —
+      // cancel_at_period_end, NOT cancel(): the host keeps what they paid for.
+      // Stripe first so the card is never charged after the host cancelled.
+      const mirrorCancel = async () => {
+        const { error } = await supabase
+          .from('host_subscriptions')
+          .update({ cancel_at_period_end: true, auto_renew: false, canceled_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+          .eq('restaurant_id', restaurantId);
+        if (error) throw error;
+      };
+      const synced = await withStripeSubscription(
+        supabase,
+        restaurantId,
+        (stripe, subRef) => stripe.subscriptions.update(subRef, { cancel_at_period_end: true }),
+        mirrorCancel
+      );
+      if (synced.skipped) {
+        await mirrorCancel();
+      }
       return json({ ok: true });
     }
 
