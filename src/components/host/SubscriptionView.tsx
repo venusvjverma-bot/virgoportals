@@ -242,7 +242,7 @@ export function SubscriptionView({ portal }: SubscriptionViewProps) {
   }
 
   return (
-    <div className="mt-6 space-y-6">
+    <div className="mt-6 min-w-0 max-w-full space-y-6">
       <h2 className="font-display text-xl font-semibold tracking-tight text-ink">Subscription</h2>
 
       {error ? (
@@ -534,7 +534,7 @@ export function SubscriptionView({ portal }: SubscriptionViewProps) {
       ) : null}
 
       {/* ── Payment history ── */}
-      <section>
+      <section className="min-w-0 max-w-full">
         <div className="flex items-center justify-between">
           <h3 className="font-display text-lg font-semibold tracking-tight text-ink">Payment history</h3>
           <Button variant="ghost" size="sm" onClick={() => run('refresh', refresh)} disabled={busy !== null}>
@@ -545,8 +545,8 @@ export function SubscriptionView({ portal }: SubscriptionViewProps) {
         {payments.length === 0 ? (
           <p className="mt-3 text-sm text-ink-muted">No subscription payments yet.</p>
         ) : (
-          <div className="mt-3 overflow-hidden rounded-2xl ring-1 ring-cream-200">
-            <div className="max-w-full overflow-x-auto overscroll-x-contain">
+          <div className="mt-3 w-full max-w-full overflow-hidden rounded-2xl ring-1 ring-cream-200">
+            <div className="w-full max-w-full overflow-x-auto overscroll-x-contain">
               <table className="w-full min-w-[760px] text-left text-sm">
               <thead className="bg-cream-50 text-xs uppercase tracking-wide text-ink-faint">
                 <tr>
