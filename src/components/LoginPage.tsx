@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowLeft, ArrowRight, Eye, EyeOff, Loader2, Lock, Mail, PlayCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Eye, EyeOff, Loader2, Lock, Mail, PlayCircle, X } from 'lucide-react';
 import { AuthShell } from '@/components/AuthShell';
 import { LoginBulletin } from '@/components/LoginBulletin';
 import { FeatureShowcase } from '@/components/FeatureShowcase';
@@ -35,6 +35,8 @@ export function LoginPage({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showAboutUs, setShowAboutUs] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
+  const [capsLock, setCapsLock] = useState(false);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -86,6 +88,9 @@ export function LoginPage({
                       setPassword(event.target.value);
                       if (error || notice) clearError();
                     }}
+                    onKeyDown={(event) => setCapsLock(event.getModifierState?.('CapsLock') ?? false)}
+                    onKeyUp={(event) => setCapsLock(event.getModifierState?.('CapsLock') ?? false)}
+                    onBlur={() => setCapsLock(false)}
                   />
                   <button
                     type="button"
@@ -97,6 +102,11 @@ export function LoginPage({
                   </button>
                 </div>
               </Field>
+              {capsLock ? (
+                <p role="status" className="mt-2 text-xs font-medium text-warning-700">
+                  Caps Lock is on
+                </p>
+              ) : null}
             </div>
 
             {error ? <Notice tone="error">{error}</Notice> : null}
@@ -115,20 +125,29 @@ export function LoginPage({
                 </>
               ) : (
                 <>
-                  Continue
+                  Sign in
                   <ArrowRight className="h-4 w-4" />
                 </>
               )}
             </Button>
           </form>
 
-          <button
-            type="button"
-            onClick={onForgotPassword}
-            className="mt-5 block w-full text-center text-sm font-medium text-olive-700 transition-colors duration-200 hover:text-olive-800"
-          >
-            Forgot your password?
-          </button>
+          <div className="mt-5 flex items-center justify-between gap-4">
+            <button
+              type="button"
+              onClick={onForgotPassword}
+              className="text-sm font-medium text-olive-700 transition-colors duration-200 hover:text-olive-800"
+            >
+              Forgot your password?
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowHelp(true)}
+              className="text-sm font-medium text-olive-700 transition-colors duration-200 hover:text-olive-800"
+            >
+              Need help?
+            </button>
+          </div>
         </div>
       </div>
 
@@ -167,6 +186,43 @@ export function LoginPage({
         </button>
       </div>
     </AuthShell>
+
+    {showHelp ? (
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-ink/40 px-4 backdrop-blur-sm animate-fade-in"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Need help"
+        onClick={() => setShowHelp(false)}
+      >
+        <div
+          className="animate-card-in relative w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-lift ring-1 ring-cream-200/80"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => setShowHelp(false)}
+            aria-label="Close"
+            className="absolute right-4 top-4 text-ink-faint transition-colors duration-200 hover:text-ink-soft"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <h2 className="font-display text-lg font-semibold tracking-tight text-ink">
+            We are here to help you 🙂
+          </h2>
+          <p className="mt-2 text-sm leading-relaxed text-ink-muted">
+            Having trouble signing in? Email us and we will help you get back in.
+          </p>
+          <a
+            href="mailto:contact@virgoimagination.com?subject=Help%20signing%20in%20to%20Virgo%20Portals"
+            className="mt-5 flex items-center justify-center gap-2 rounded-xl bg-olive-700 px-5 py-3 text-sm font-semibold text-white shadow-soft transition-colors duration-200 hover:bg-olive-800"
+          >
+            <Mail className="h-4 w-4 shrink-0" />
+            contact@virgoimagination.com
+          </a>
+        </div>
+      </div>
+    ) : null}
 
     {showAboutUs ? (
       <div
