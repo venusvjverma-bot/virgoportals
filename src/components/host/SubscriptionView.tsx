@@ -20,6 +20,66 @@ import type { RestaurantPortal } from '@/types';
 
 const TOKENS_PER_CREDIT = 900000;
 
+function RenewalBulb({ on }: { on: boolean }) {
+  const glass = on
+    ? { core: '#F4FFD6', mid: '#9BE15D', edge: '#3E9B4F' }
+    : { core: '#E8A49C', mid: '#C96A61', edge: '#9E443C' };
+  return (
+    <span className="relative inline-flex shrink-0 items-center justify-center" aria-hidden="true" style={{ width: 24, height: 32 }}>
+      {on ? (
+        <span
+          className="absolute rounded-full"
+          style={{
+            width: 30,
+            height: 30,
+            top: -3,
+            background: 'radial-gradient(circle, rgba(126, 211, 105, 0.55) 0%, rgba(126, 211, 105, 0.18) 55%, rgba(126, 211, 105, 0) 75%)',
+            filter: 'blur(2px)',
+          }}
+        />
+      ) : null}
+      <span
+        className="absolute rounded-full"
+        style={{
+          width: 16,
+          height: 4,
+          bottom: -1,
+          background: 'radial-gradient(ellipse, rgba(90, 90, 90, 0.35) 0%, rgba(90, 90, 90, 0) 70%)',
+          filter: 'blur(1.5px)',
+        }}
+      />
+      <svg width="21" height="28" viewBox="0 0 40 52" className="relative" role="presentation">
+        <defs>
+          <radialGradient id="renewal-bulb-glass" cx="42%" cy="38%" r="72%">
+            <stop offset="0%" stopColor={glass.core} />
+            <stop offset="45%" stopColor={glass.mid} />
+            <stop offset="100%" stopColor={glass.edge} />
+          </radialGradient>
+          <linearGradient id="renewal-bulb-base" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#8A8A8A" />
+            <stop offset="35%" stopColor="#D9D9D9" />
+            <stop offset="65%" stopColor="#A8A8A8" />
+            <stop offset="100%" stopColor="#6E6E6E" />
+          </linearGradient>
+          <filter id="renewal-bulb-soft" x="-40%" y="-40%" width="180%" height="180%">
+            <feGaussianBlur stdDeviation="1.6" />
+          </filter>
+        </defs>
+        <path
+          d="M20 2.5C11.5 2.5 5 9.2 5 17.5c0 5.8 2.8 9 5.4 12C12 31.4 13 33.4 13 35.5h14c0-2.1 1-4.1 2.6-6C32.2 26.5 35 23.3 35 17.5 35 9.2 28.5 2.5 20 2.5Z"
+          fill="url(#renewal-bulb-glass)"
+        />
+        <ellipse cx="14" cy="12.5" rx="3.6" ry="5.6" fill="#FFFFFF" opacity={on ? 0.8 : 0.45} filter="url(#renewal-bulb-soft)" transform="rotate(-18 14 12.5)" />
+        <rect x="13.5" y="36.5" width="13" height="3" rx="1.5" fill="url(#renewal-bulb-base)" />
+        <rect x="13.5" y="40.5" width="13" height="3" rx="1.5" fill="url(#renewal-bulb-base)" />
+        <rect x="14.5" y="44.5" width="11" height="2.8" rx="1.4" fill="url(#renewal-bulb-base)" />
+        <path d="M16.5 47.8h7c-.6 1.7-1.9 2.7-3.5 2.7s-2.9-1-3.5-2.7Z" fill="#5C5C5C" />
+      </svg>
+    </span>
+  );
+}
+
+
 const STATUS_LABELS: Record<HostSubscription['status'], string> = {
   incomplete: 'Awaiting payment',
   active: 'Active',
@@ -243,7 +303,10 @@ export function SubscriptionView({ portal }: SubscriptionViewProps) {
               <dt className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-ink-faint">
                 <Repeat className="h-3.5 w-3.5" /> Auto-renewal
               </dt>
-              <dd className="mt-1 text-sm font-medium text-ink">{sub.autoRenew ? 'On' : 'Off'}</dd>
+              <dd className="mt-1 flex items-center gap-2 text-sm font-medium text-ink">
+                <RenewalBulb on={sub.autoRenew} />
+                {sub.autoRenew ? 'On' : 'Off'}
+              </dd>
             </div>
             <div>
               <dt className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-ink-faint">
