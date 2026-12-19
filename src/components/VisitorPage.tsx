@@ -370,6 +370,9 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
   const transcriptRef = useRef<ChatMessage[]>([]);
   const shellRef = useRef<HTMLDivElement>(null);
   const sendingRef = useRef(false);
+  // Task queue: the guest's original request and verified step results, kept
+  // across confirmation waits and resume rounds (max 3) until the task ends.
+  const taskQueueRef = useRef<{ originalRequest: string; results: string[]; rounds: number } | null>(null);
   const scopeRef = useRef<string>('');
   const resetAfterConfirmRef = useRef(false);
   const isAssistantPresenting = messages.some(
@@ -695,6 +698,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
   async function sendGreeting(lang: string) {
     if (!view || sendingRef.current) return;
     sendingRef.current = true;
+    taskQueueRef.current = { originalRequest: text, results: [], rounds: 0 };
     setSendError(null);
     setCreditRetry(null);
     setSending(true);
@@ -768,7 +772,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     setMessages(transcriptRef.current);
     setSending(true);
     try {
-      const result = await callFunction<{ reply: string; dishes: Dish[]; combos?: VisitorCombo[]; followUp: string; suggestions?: string[]; sectionHeadings?: Record<string, string> | null; basketOps?: ChatBasketOpsResult; checkoutOffer?: boolean }>('visitor-chat', {
+      const result = await callFunction<{ reply: string; dishes: Dish[]; combos?: VisitorCombo[]; followUp: string; suggestions?: string[]; sectionHeadings?: Record<string, string> | null; basketOps?: ChatBasketOpsResult; checkoutOffer?: boolean; taskIncomplete?: boolean }>('visitor-chat', {
         restaurantId: view.restaurantId,
         resourceId: view.resourceId,
         resourceType: view.resourceType,
@@ -825,6 +829,12 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
         appendBotNote(opNotes.map((note) => `- ${note}`).join('\n'));
       }
       setSuggestions(Array.isArray(result.suggestions) ? result.suggestions.slice(0, 2) : []);
+      if (heldOps.length === 0 && (result.taskIncomplete === true || opNotes.length > 0)) {
+        sendingRef.current = false;
+        await resumeTask(confirmation ?? opNotes.join('; ') ?? 'Step done.');
+      } else if (heldOps.length === 0) {
+        taskQueueRef.current = null;
+      }
     } catch (err) {
       transcriptRef.current = transcriptRef.current.filter((item) => item.id !== visitorMessage.id);
       setMessages(transcriptRef.current);
@@ -840,9 +850,64 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     }
   }
 
+
+  async function resumeTask(resultLine: string) {
+    const queue = taskQueueRef.current;
+    if (!queue || !view || queue.rounds >= 3) { taskQueueRef.current = null; return; }
+    queue.results.push(resultLine);
+    queue.rounds += 1;
+    sendingRef.current = true;
+    setSending(true);
+    try {
+      const result = await callFunction<{ reply: string; dishes: Dish[]; combos?: VisitorCombo[]; followUp: string; suggestions?: string[]; sectionHeadings?: Record<string, string> | null; basketOps?: ChatBasketOpsResult; checkoutOffer?: boolean; taskIncomplete?: boolean }>('visitor-chat', {
+        restaurantId: view.restaurantId,
+        resourceId: view.resourceId,
+        resourceType: view.resourceType,
+        message: queue.originalRequest,
+        history: toHistory(transcriptRef.current),
+        language,
+        basket: serializeBasketForChat(basketRef.current),
+        resume: { originalRequest: queue.originalRequest, results: queue.results },
+      });
+      const ops = result.basketOps?.ops ?? [];
+      const heldOps = ops.filter((op) => op.action === 'set' || op.action === 'switch');
+      const immediateOps = ops.filter((op) => op.action !== 'set' && op.action !== 'switch');
+      const appliedResult = applyChatOps({ ops: immediateOps, notes: result.basketOps?.notes ?? [] });
+      const botMessage: ChatMessage = {
+        id: crypto.randomUUID(), role: 'bot', text: result.reply,
+        dishes: result.dishes ?? [], combos: result.combos ?? [],
+        sectionHeadings: result.sectionHeadings ?? null,
+        pendingUpdate: heldOps.length > 0 ? heldOps : null, updateApplied: false,
+      };
+      const newMessages = [...transcriptRef.current, botMessage];
+      const confirmation = buildBasketConfirmation(appliedResult, language, view.currency);
+      if (confirmation) newMessages.push({ id: crypto.randomUUID(), role: 'bot', text: confirmation, dishes: [] });
+      transcriptRef.current = newMessages;
+      setMessages(newMessages);
+      setAnimatedMessageIds((previous) => new Set([...previous, botMessage.id]));
+      setPendingUpdate(heldOps.length > 0 ? { ops: heldOps, messageId: botMessage.id } : null);
+      setCheckoutOffer(result.checkoutOffer === true && heldOps.length === 0);
+      if (appliedResult.notes.length > 0) appendBotNote(appliedResult.notes.map((note) => `- ${note}`).join('\n'));
+      setSuggestions(Array.isArray(result.suggestions) ? result.suggestions.slice(0, 2) : []);
+      if (heldOps.length > 0) return; // queue waits for the guest's confirmation
+      if ((result.taskIncomplete === true || appliedResult.notes.length > 0) && queue.rounds < 3) {
+        sendingRef.current = false;
+        await resumeTask(confirmation ?? appliedResult.notes.join('; ') ?? 'Step done.');
+        return;
+      }
+      taskQueueRef.current = null;
+    } catch {
+      taskQueueRef.current = null;
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
+  }
+
   function handleResetChat() {
     // Prevent delayed responses from the previous conversation
     sendingRef.current = false;
+    taskQueueRef.current = null;
     setSending(false);
     setSendError(null);
     // Clear chat state, refs, and localStorage
@@ -1062,11 +1127,14 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
       );
       setMessages(transcriptRef.current);
     }
+    const confirmation = buildBasketConfirmation(appliedResult, language, view?.currency ?? 'SEK');
     if (opNotes.length > 0) {
       appendBotNote(opNotes.map((note) => `- ${note}`).join('\n'));
     } else {
-      appendBotNote(buildBasketConfirmation(appliedResult, language, view?.currency ?? 'SEK') ?? 'Done — your basket has been updated.');
+      appendBotNote(confirmation ?? 'Done — your basket has been updated.');
     }
+    if (!taskQueueRef.current) taskQueueRef.current = { originalRequest: 'Update my basket as proposed.', results: [], rounds: 0 };
+    void resumeTask(opNotes.length > 0 ? `Confirmation step failed: ${opNotes.join('; ')}` : `Guest confirmed the update. ${confirmation ?? 'Basket updated.'}`);
   }
 
   // Discards the held update; the basket keeps its current configuration.
@@ -1080,6 +1148,8 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
       setMessages(transcriptRef.current);
     }
     appendBotNote('No problem — I left your basket unchanged.');
+    if (!taskQueueRef.current) taskQueueRef.current = { originalRequest: 'Update my basket as proposed.', results: [], rounds: 0 };
+    void resumeTask('Guest cancelled the proposed update; basket unchanged. Do not propose it again.');
   }
 
   async function handleCheckoutConfirmed(result: ConfirmedOrder) {
