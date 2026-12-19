@@ -974,11 +974,19 @@ Deno.serve(async (req: Request) => {
     return json({ deleted: true, dishName, taskId });
   }
 
-  if (action !== 'send') return json({ error: 'Unknown action.' }, 400);
+  if (action !== 'send' && action !== 'resume') return json({ error: 'Unknown action.' }, 400);
 
-  const message = asText(body?.message);
+  const isResume = action === 'resume';
+  const resumeResults = Array.isArray(body?.results)
+    ? (body.results as unknown[]).map((r) => asText(r)).filter(Boolean).slice(0, 10)
+    : [];
+  const resumeImageDishId = asText(body?.imageDishId);
+  const message = isResume
+    ? `--- CONFIRMATION RESULT (backend-confirmed) ---\n${resumeResults.map((r) => `- ${r}`).join('\n')}\nThe host has decided on every confirmation that was waiting. Do not ask for those confirmations again and do not repeat those actions. Continue the host's original request from the conversation above: if a step remains (for example describing a just-generated image that is attached), do it now in your next bubble; if everything is resolved, give a short final bubble with NO actions and "taskComplete": true.`
+    : asText(body?.message);
   if (!message) return json({ error: 'Type a request first.' }, 400);
-  if (message.length > MAX_MESSAGE_CHARS) return json({ error: 'That message is too long. Please shorten it.' }, 413);
+  if (!isResume && message.length > MAX_MESSAGE_CHARS) return json({ error: 'That message is too long. Please shorten it.' }, 413);
+  if (isResume && !asText(body?.taskId)) return json({ error: 'Missing task.' }, 400);
 
   // ── Rate limits (durable, same RPC as Visitor Chat). ──
   const ip = clientIp(req);
@@ -1025,18 +1033,21 @@ Deno.serve(async (req: Request) => {
       task = { id: row.task_id, task_number: Number(row.task_number), title: message.slice(0, 80) };
     }
 
-    const { data: hostMessage, error: hostMsgError } = await supabase.from('host_chat_messages').insert({
-      restaurant_id: restaurantId,
-      resource_type: resourceType,
-      resource_id: resourceId,
-      host_user_id: userId,
-      task_id: task.id,
-      role: 'host',
-      content: message,
-    }).select('id').maybeSingle();
-    if (hostMsgError) throw hostMsgError;
-    if (!hostMessage) throw new Error('Could not save the host message.');
-    const currentMessageId = String((hostMessage as Record<string, unknown>).id ?? '');
+    let currentMessageId = '';
+    if (!isResume) {
+      const { data: hostMessage, error: hostMsgError } = await supabase.from('host_chat_messages').insert({
+        restaurant_id: restaurantId,
+        resource_type: resourceType,
+        resource_id: resourceId,
+        host_user_id: userId,
+        task_id: task.id,
+        role: 'host',
+        content: message,
+      }).select('id').maybeSingle();
+      if (hostMsgError) throw hostMsgError;
+      if (!hostMessage) throw new Error('Could not save the host message.');
+      currentMessageId = String((hostMessage as Record<string, unknown>).id ?? '');
+    }
 
     emit({ type: 'activity', label: 'Loading your menu' });
     const menu = await loadScopedMenu(supabase, restaurantId, resourceType, resourceId);
@@ -1105,7 +1116,12 @@ Rules:
     // ── Vision: resolve the current message first, then the existing scoped
     // conversation context. Only one confirmed dish with an image is attached.
     // ──
-    const visionResolution = findVisionDish(menu.dishes, message, memory);
+    const resumeDish = isResume && resumeImageDishId
+      ? menu.dishes.find((d) => d.id === resumeImageDishId && d.hasImage && d.imageUrl.trim())
+      : undefined;
+    const visionResolution = resumeDish
+      ? { kind: 'image' as const, dish: resumeDish }
+      : findVisionDish(menu.dishes, message, memory);
     const visionDish = visionResolution.kind === 'image' ? visionResolution.dish : null;
     const userContent: unknown = visionDish
       ? [
@@ -1124,6 +1140,7 @@ Rules:
     const replies: string[] = [];
     let confirmationRequired: { type: 'delete_dish'; dishId: string; dishName: string } | null = null;
     let imageProposal: { dishId: string; dishName: string } | null = null;
+    let pendingConfirmations: { kind: 'delete' | 'image'; dishId: string; dishName: string }[] = [];
     let hardFailure = false;
     let lastEnvelope: { reply: string; taskComplete: boolean; unsupported: boolean; actions: AssistantAction[] } | null = null;
     let verified: { name: string; price: string; available: boolean }[] = [];
@@ -1276,6 +1293,7 @@ Rules:
     const outcomes: ActionOutcome[] = [];
     confirmationRequired = null;
     imageProposal = null;
+    pendingConfirmations = [];
     hardFailure = false;
 
     for (const proposed of envelope.actions) {
@@ -1296,14 +1314,20 @@ Rules:
           hardFailure = true;
           break;
         }
-        confirmationRequired = { type: 'delete_dish', dishId: resolved.dish.id, dishName: resolved.dish.name };
+        if (!pendingConfirmations.some((c) => c.kind === 'delete' && c.dishId === resolved.dish!.id)) {
+          pendingConfirmations.push({ kind: 'delete', dishId: resolved.dish.id, dishName: resolved.dish.name });
+        }
+        confirmationRequired = confirmationRequired ?? { type: 'delete_dish', dishId: resolved.dish.id, dishName: resolved.dish.name };
         continue;
       }
 
       if (type === 'request_image_generation') {
         const resolved = resolveDish(menu.dishes, (proposed as { dish?: unknown }).dish);
         if (resolved.dish) {
-          imageProposal = { dishId: resolved.dish.id, dishName: resolved.dish.name };
+          if (!pendingConfirmations.some((c) => c.kind === 'image' && c.dishId === resolved.dish!.id)) {
+            pendingConfirmations.push({ kind: 'image', dishId: resolved.dish.id, dishName: resolved.dish.name });
+          }
+          imageProposal = imageProposal ?? { dishId: resolved.dish.id, dishName: resolved.dish.name };
         } else {
           outcomes.push({ op: 'request_image_generation', target: asText((proposed as { dish?: unknown }).dish), status: 'failed', detail: resolved.error ?? 'Not found' });
           hardFailure = true;
@@ -1677,6 +1701,8 @@ Rules:
       finalReply = ambiguity
         ? `Which one do you mean: ${ambiguity.detail.replace('Ambiguous: ', '')}?`
         : `I could not complete that: ${failed[0].detail}`;
+    } else if (pendingConfirmations.length > 1) {
+      finalReply = `${envelope.reply}\n\nI need your confirmation for ${pendingConfirmations.length} steps below, one by one. Each image uses 1 credit.`;
     } else if (confirmationRequired) {
       finalReply = `Should I delete "${confirmationRequired.dishName}"? This cannot be undone. Please confirm.`;
     } else if (imageProposal) {
@@ -1714,8 +1740,7 @@ Rules:
       !envelope.taskComplete &&
       !envelope.unsupported &&
       !hardFailure &&
-      !confirmationRequired &&
-      !imageProposal &&
+      pendingConfirmations.length === 0 &&
       outcomes.length > 0 &&
       outcomes.every((o) => o.status === 'success') &&
       round < MAX_ROUNDS;
@@ -1736,7 +1761,7 @@ Rules:
     } // end multi-step loop
 
     // ── Task completion: only when everything actually succeeded. ──
-    const taskComplete = (lastEnvelope?.taskComplete ?? false) && !hardFailure && !confirmationRequired && allOutcomes.every((o) => o.status === 'success');
+    const taskComplete = (lastEnvelope?.taskComplete ?? false) && !hardFailure && pendingConfirmations.length === 0 && allOutcomes.every((o) => o.status === 'success');
     if (taskComplete) {
       const { data: taskMessages } = await supabase
         .from('host_chat_messages')
@@ -1768,6 +1793,7 @@ Rules:
       unsupported: lastEnvelope?.unsupported ?? false,
       confirmationRequired,
       imageProposal,
+      pendingConfirmations,
       actionResults: allOutcomes,
       verified,
     });
