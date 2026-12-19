@@ -4,8 +4,8 @@ import { ChevronRight, Megaphone } from 'lucide-react';
 
 const bulletinMessages = [
   'QR Digital Menus. One Scan. Full Experience.',
-  'Multilingual Menu Chat. Ask, Explore, Order.',
-  'AI Dish Discovery. Smart, Menu-Based Suggestions.',
+  'Personal AI Agent in Every Department. Menu Work, Done for You.',
+  'Multilingual Chat Agent. Guests Ask, Explore, Order by Command.',
   'Custom Orders. Serving Options. Add-ons. Online Pay.',
   'Live Orders. Direct Host Dashboard Control.',
 ];
