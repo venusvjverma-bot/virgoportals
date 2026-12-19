@@ -1412,7 +1412,7 @@ Deno.serve(async (req: Request) => {
           return stripe.subscriptions.update(subRef, {
             items: [{ id: itemId, price: priceId }],
             proration_behavior: 'none',
-            payment_behavior: 'pending_if_required',
+            payment_behavior: 'pending_if_incomplete',
           });
         },
         mirrorScheduled
