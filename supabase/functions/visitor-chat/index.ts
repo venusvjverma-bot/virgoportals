@@ -602,8 +602,11 @@ function basketInstructions(): string {
     'BASKET: set 1 x <exact item name> (size <exact serving label>)\n' +
     'BASKET: switch [2 x] <exact item name> (size <exact serving label>; from variant <current exact variant>; variant <new exact variant>)\n' +
     'BASKET: remove [2 x] <exact item name> (size <exact serving label>, variant <exact variant name>, no <exact ingredient>, +<exact add-on name>)\n' +
+    'BASKET: addon <exact item name> (+<exact add-on name>)\n' +
+    'BASKET: unaddon <exact item name> (+<exact add-on name>)\n' +
     'BASKET: clear\n' +
     "'add' puts items in the basket, 'set' changes the quantity of an item already in the basket, 'switch' changes an existing line to another saved variant, 'remove' takes an item out of the basket ('remove 2 x …' removes 2 units and keeps the rest; without a number the whole item goes), 'clear' empties the basket. " +
+    'Use addon to attach an add-on to a dish ALREADY in the basket and unaddon to detach an add-on from a dish already in the basket — the dish itself stays. Never use remove when the guest only wants an add-on taken off a dish; remove deletes the whole dish line. ' +
     'One change per BASKET line. Only use names copied exactly from the SAVED MENU. Never use BASKET for combos — combos are chosen from their cards only. ' +
     'The VISITOR BASKET block above is the authoritative current basket — always check it before answering questions about the basket. ' +
     'EVERY basket change MUST have its own BASKET line in the same reply. A change without a BASKET line does not happen — never say you changed the basket unless you emitted the BASKET line for it. ' +
@@ -822,7 +825,7 @@ function resolveDirective(directive: string, menu: DishRow[], sectionFilter: str
  * operation could not be applied (ambiguity, missing size, unknown item).
  */
 export interface BasketOp {
-  action: 'add' | 'set' | 'switch' | 'remove' | 'clear';
+  action: 'add' | 'set' | 'switch' | 'remove' | 'clear' | 'addon' | 'unaddon';
   dishId?: string;
   dishName?: string;
   /** Saved dish image URL, carried so chat-added lines render like manual ones. */
@@ -993,7 +996,15 @@ export function resolveBasketOps(
     const setMatch = directive.match(/^(?:sets?|setting)\s+(.*)$/i);
     const switchMatch = directive.match(/^(?:switch|switching|switched|replace|replacing|replaced)\s+(.*)$/i);
     const removeMatch = directive.match(/^(?:remove|removes?|removing|removed)\s+(.*)$/i);
-    if (addMatch) {
+    const addonMatch = directive.match(/^(?:addon|add-on)\s+(.*)$/i);
+    const unaddonMatch = directive.match(/^(?:unaddon|un-add-on|detach)\s+(.*)$/i);
+    if (unaddonMatch) {
+      action = 'unaddon';
+      rest = unaddonMatch[1];
+    } else if (addonMatch) {
+      action = 'addon';
+      rest = addonMatch[1];
+    } else if (addMatch) {
       action = 'add';
       rest = addMatch[1];
     } else if (setMatch) {
@@ -1208,6 +1219,25 @@ export function resolveBasketOps(
       addOnRows.push(addOn);
     }
     if (addOnRows.length !== addOnNames.length) continue;
+
+    if (action === 'addon' || action === 'unaddon') {
+      if (addOnRows.length === 0) {
+        notes.push(`Please specify which add-on to ${action === 'addon' ? 'attach to' : 'detach from'} "${dish.name}".`);
+        continue;
+      }
+      ops.push({
+        action,
+        dishId: dish.id,
+        dishName: dish.name,
+        quantity: quantity ?? null,
+        servingOptionId: serving?.id ?? null,
+        servingLabel: serving?.label ?? null,
+        variantId: variant?.id ?? null,
+        variantName: variant?.name ?? null,
+        addOns: addOnRows.map((a) => ({ id: a.id, name: a.name, price: a.price })),
+      });
+      continue;
+    }
 
     if (action === 'remove') {
       ops.push({
