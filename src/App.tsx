@@ -20,6 +20,7 @@ import {
   readRecoveryState,
   resolveSession,
   signIn,
+  syncRestaurantEmail,
   signOut,
 } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
@@ -169,6 +170,21 @@ function App() {
     if (session) {
       window.history.replaceState({ screen: 'authed' }, '');
     }
+  }, [session]);
+
+  // Keep the restaurant register's owner_email in step with the verified
+  // login email. A confirmed email change otherwise only syncs if the host
+  // revisits the email-change screen, leaving admin showing the old address.
+  // Background and best-effort: failure never blocks the dashboard and the
+  // next login retries.
+  const emailSyncedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!session || session.role !== 'host') return;
+    if (emailSyncedForRef.current === session.email) return;
+    emailSyncedForRef.current = session.email;
+    syncRestaurantEmail().catch(() => {
+      emailSyncedForRef.current = null;
+    });
   }, [session]);
 
   // Dismiss the welcome overlay once the check has drawn and been seen;
