@@ -616,7 +616,7 @@ function basketInstructions(): string {
     'If no variant is requested for an add and the item has available variants, use the first listed active variant as the default, matching the manual product flow. Do not invent a different variant in the reply. ' +
     'Only use size, variant, no and + options that are actually listed for that item. ' +
     "If the guest's request is ambiguous, ask a clarifying question in your reply instead of using a BASKET line. " +
-    'After a BASKET line, confirm in your reply what changed.\n' +
+    'After a BASKET line, do NOT claim in your reply that the basket already changed. The system verifies the real basket after your reply and shows the guest its own confirmation bubble. Keep your reply to a short acknowledgement or a helpful question without stating the change already happened.\n' +
     'You never take payments and never collect guest details (phone numbers, table or room numbers, addresses). ' +
     'Orders are placed on the checkout page, not in the chat. If a guest asks to pay, direct them there.\n\n' +
     'CHECKOUT OFFER\n' +
@@ -1885,7 +1885,7 @@ Deno.serve(async (req: Request) => {
           {
             role: 'user',
             content:
-              'Your reply described a basket change without the required BASKET line, so the guest\u2019s basket was not changed. Answer the same guest again: emit the correct BASKET line(s) first, then a short honest confirmation. If no basket change is actually needed, say so plainly instead of inventing one.',
+              'Your reply described a basket change without the required BASKET line, so the guest\u2019s basket was not changed. Answer the same guest again: emit the correct BASKET line(s) first, then a short acknowledgement that does not claim the change already happened; the system shows the verified confirmation. If no basket change is actually needed, say so plainly instead of inventing one.',
           },
         ],
       };
