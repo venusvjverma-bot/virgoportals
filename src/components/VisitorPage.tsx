@@ -89,6 +89,47 @@ interface ChatBasketOpsResult {
   notes: string[];
 }
 
+interface AppliedBasketResult {
+  notes: string[];
+  appliedOps: ChatBasketOp[];
+  basketAfter: BasketItem[];
+}
+
+const BASKET_CONFIRMATION_TEXT: Record<string, { added: string; removed: string; cleared: string; updated: string; total: string }> = {
+  English: { added: 'added to your basket', removed: 'removed from your basket', cleared: 'Your basket has been cleared.', updated: 'updated in your basket', total: 'Basket total' },
+  Svenska: { added: 'tillagd i din varukorg', removed: 'borttagen från din varukorg', cleared: 'Din varukorg har tömts.', updated: 'uppdaterad i din varukorg', total: 'Varukorgens total' },
+  '中文': { added: '已加入您的购物篮', removed: '已从您的购物篮移除', cleared: '您的购物篮已清空。', updated: '已在您的购物篮中更新', total: '购物篮总计' },
+  'हिन्दी': { added: 'आपकी टोकरी में जोड़ दिया गया', removed: 'आपकी टोकरी से हटा दिया गया', cleared: 'आपकी टोकरी खाली कर दी गई है।', updated: 'आपकी टोकरी में अपडेट हो गया', total: 'टोकरी का कुल' },
+  'العربية': { added: 'أُضيف إلى سلتك', removed: 'أُزيل من سلتك', cleared: 'تم إفراغ سلتك.', updated: 'تم تحديثه في سلتك', total: 'إجمالي السلة' },
+  'Español': { added: 'añadido a tu cesta', removed: 'eliminado de tu cesta', cleared: 'Tu cesta se ha vaciado.', updated: 'actualizado en tu cesta', total: 'Total de la cesta' },
+  'Français': { added: 'ajouté à votre panier', removed: 'retiré de votre panier', cleared: 'Votre panier a été vidé.', updated: 'mis à jour dans votre panier', total: 'Total du panier' },
+  Deutsch: { added: 'zu Ihrem Warenkorb hinzugefügt', removed: 'aus Ihrem Warenkorb entfernt', cleared: 'Ihr Warenkorb wurde geleert.', updated: 'in Ihrem Warenkorb aktualisiert', total: 'Gesamtbetrag' },
+  Italiano: { added: 'aggiunto al tuo carrello', removed: 'rimosso dal tuo carrello', cleared: 'Il tuo carrello è stato svuotato.', updated: 'aggiornato nel tuo carrello', total: 'Totale carrello' },
+  'Português': { added: 'adicionado à sua cesta', removed: 'removido da sua cesta', cleared: 'A sua cesta foi esvaziada.', updated: 'atualizado na sua cesta', total: 'Total da cesta' },
+  Polski: { added: 'dodano do koszyka', removed: 'usunięto z koszyka', cleared: 'Twój koszyk został opróżniony.', updated: 'zaktualizowano w koszyku', total: 'Razem w koszyku' },
+  Suomi: { added: 'lisätty koriisi', removed: 'poistettu koristasi', cleared: 'Korisi on tyhjennetty.', updated: 'päivitetty korissasi', total: 'Korien yhteensä' },
+  'Türkçe': { added: 'sepetinize eklendi', removed: 'sepetinizden çıkarıldı', cleared: 'Sepetiniz boşaltıldı.', updated: 'sepetinizde güncellendi', total: 'Sepet toplamı' },
+  '日本語': { added: 'バスケットに追加されました', removed: 'バスケットから削除されました', cleared: 'バスケットを空にしました。', updated: 'バスケットで更新されました', total: 'バスケット合計' },
+  'Русский': { added: 'добавлено в вашу корзину', removed: 'удалено из вашей корзины', cleared: 'Ваша корзина очищена.', updated: 'обновлено в вашей корзине', total: 'Итого в корзине' },
+};
+
+function buildBasketConfirmation(result: AppliedBasketResult, language: string | null, currency: string): string | null {
+  if (result.appliedOps.length === 0) return null;
+  const text = BASKET_CONFIRMATION_TEXT[language ?? ''] ?? BASKET_CONFIRMATION_TEXT.English;
+  const lines = result.appliedOps.map((op) => {
+    if (op.action === 'clear') return `✓ ${text.cleared}`;
+    const line = result.basketAfter.find((item) => item.dishId === op.dishId && !item.comboId);
+    const quantity = op.action === 'remove' ? (op.quantity ?? line?.quantity ?? 1) : (line?.quantity ?? op.quantity ?? 1);
+    const config = [line?.servingLabel ?? op.servingLabel, line?.variantName ?? op.variantName].filter(Boolean).join(', ');
+    const label = `${quantity} × ${op.dishName ?? line?.name ?? 'Item'}${config ? ` (${config})` : ''}`;
+    const verb = op.action === 'add' ? text.added : op.action === 'remove' ? text.removed : text.updated;
+    return `✓ ${label} — ${verb}.`;
+  });
+  const total = result.basketAfter.reduce((sum, item) => sum + (Number.parseFloat(item.price) || 0) * item.quantity, 0);
+  lines.push(`${text.total}: ${formatPriceInput(total.toFixed(2), normalizeCurrency(currency))}`);
+  return lines.join('\n');
+}
+
 interface LoadedView {
   restaurantId: string;
   name: string;
@@ -738,7 +779,8 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
       const ops = result.basketOps?.ops ?? [];
       const heldOps = ops.filter((op) => op.action === 'set' || op.action === 'switch');
       const immediateOps = ops.filter((op) => op.action !== 'set' && op.action !== 'switch');
-      const opNotes = applyChatOps({ ops: immediateOps, notes: result.basketOps?.notes ?? [] });
+      const appliedResult = applyChatOps({ ops: immediateOps, notes: result.basketOps?.notes ?? [] });
+      const opNotes = appliedResult.notes;
       const botMessage: ChatMessage = {
         id: crypto.randomUUID(),
         role: 'bot',
@@ -766,6 +808,10 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
       setAnimatedMessageIds((previous) => new Set([...previous, botMessage.id, ...(followUpMessageId ? [followUpMessageId] : [])]));
       if (followUpMessageId) {
         setPresentationDependencies((previous) => ({ ...previous, [followUpMessageId]: botMessage.id }));
+      }
+      const confirmation = buildBasketConfirmation(appliedResult, language, view.currency);
+      if (confirmation) {
+        newMessages.push({ id: crypto.randomUUID(), role: 'bot', text: confirmation, dishes: [] });
       }
       transcriptRef.current = newMessages;
       setMessages(newMessages);
@@ -1004,7 +1050,8 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     const pending = pendingUpdate;
     if (!pending) return;
     setPendingUpdate(null);
-    const opNotes = applyChatOps({ ops: pending.ops, notes: [] });
+    const appliedResult = applyChatOps({ ops: pending.ops, notes: [] });
+    const opNotes = appliedResult.notes;
     if (pending.messageId) {
       transcriptRef.current = transcriptRef.current.map((message) =>
         message.id === pending.messageId ? { ...message, pendingUpdate: null, updateApplied: true } : message
@@ -1014,7 +1061,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     if (opNotes.length > 0) {
       appendBotNote(opNotes.map((note) => `- ${note}`).join('\n'));
     } else {
-      appendBotNote('Done — your basket has been updated.');
+      appendBotNote(buildBasketConfirmation(appliedResult, language, view?.currency ?? 'SEK') ?? 'Done — your basket has been updated.');
     }
   }
 
@@ -1115,12 +1162,13 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, view]);
 
-  function applyChatOps(result: ChatBasketOpsResult): string[] {
+  function applyChatOps(result: ChatBasketOpsResult): AppliedBasketResult {
     const ops = result.ops ?? [];
     const notes = result.notes ?? [];
-    if (ops.length === 0 && notes.length === 0) return [];
+    if (ops.length === 0 && notes.length === 0) return { notes: [], appliedOps: [], basketAfter: basketRef.current };
     const failures: string[] = [];
     let opCount = 0;
+    const appliedOps: ChatBasketOp[] = [];
     // Computed against the ref (always the latest basket, including manual
     // edits made while a reply was in flight) instead of a state snapshot,
     // so sequential operations and overlapping requests cannot be applied to
@@ -1134,6 +1182,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
         if (remaining.length !== next.length) changed = true;
         next = remaining;
         opCount += 1;
+        appliedOps.push(op);
         continue;
       }
       if (!op.dishId) {
@@ -1173,6 +1222,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
         });
         changed = true;
         opCount += 1;
+        appliedOps.push(op);
         continue;
       }
       if (op.action === 'switch') {
@@ -1227,6 +1277,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
         }
         changed = true;
         opCount += 1;
+        appliedOps.push(op);
         continue;
       }
       if (op.action === 'set') {
@@ -1263,6 +1314,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
           next = next.map((item) => (item === target ? { ...item, quantity } : item));
           changed = true;
           opCount += 1;
+        appliedOps.push(op);
           continue;
         }
         // Size and/or variant change: rewrite the line's config identity,
@@ -1305,6 +1357,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
         }
         changed = true;
         opCount += 1;
+        appliedOps.push(op);
         continue;
       }
       if (op.action === 'remove') {
@@ -1336,6 +1389,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
         }
         if (unitsRemoved > 0 || remaining.length !== next.length) changed = true;
         opCount += 1;
+        appliedOps.push(op);
         next = remaining;
         continue;
       }
@@ -1345,7 +1399,7 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
       setBasket(next);
       setBasketBadge(true);
     }
-    return [...failures, ...notes].filter(Boolean);
+    return { notes: [...failures, ...notes].filter(Boolean), appliedOps, basketAfter: next };
   }
 
   function appendBotNote(text: string) {
