@@ -26,6 +26,12 @@ export interface MenuAssistantImageProposal {
   dishName: string;
 }
 
+export interface MenuAssistantPendingConfirmation {
+  kind: 'delete' | 'image';
+  dishId: string;
+  dishName: string;
+}
+
 export interface MenuAssistantResult {
   reply: string;
   taskId: string;
@@ -34,6 +40,7 @@ export interface MenuAssistantResult {
   unsupported: boolean;
   confirmationRequired: MenuAssistantConfirmDelete | null;
   imageProposal: MenuAssistantImageProposal | null;
+  pendingConfirmations: MenuAssistantPendingConfirmation[];
   actionResults: MenuAssistantActionOutcome[];
   verified: { name: string; price: string; available: boolean }[];
 }
@@ -104,6 +111,28 @@ export async function streamMenuAssistantTurn(
   onActivity?: (label: string) => void,
   onBubble?: (reply: string) => void
 ): Promise<MenuAssistantResult | { error: string }> {
+  return streamAssistant(request, { action: 'send', ...request }, onActivity, onBubble);
+}
+
+/**
+ * Continues a task after the host decided on every waiting confirmation.
+ * The backend receives the confirmed results (and the just-generated image,
+ * when there is one) and the model writes the next bubble itself.
+ */
+export async function streamMenuAssistantResume(
+  request: MenuAssistantRequestBase & { taskId: string; results: string[]; imageDishId?: string },
+  onActivity?: (label: string) => void,
+  onBubble?: (reply: string) => void
+): Promise<MenuAssistantResult | { error: string }> {
+  return streamAssistant(request, { action: 'resume', ...request }, onActivity, onBubble);
+}
+
+async function streamAssistant(
+  request: MenuAssistantRequestBase,
+  payload: Record<string, unknown>,
+  onActivity?: (label: string) => void,
+  onBubble?: (reply: string) => void
+): Promise<MenuAssistantResult | { error: string }> {
   const token = await accessToken();
   const response = await fetch(functionUrl('menu-assistant'), {
     method: 'POST',
@@ -111,7 +140,7 @@ export async function streamMenuAssistantTurn(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ action: 'send', ...request }),
+    body: JSON.stringify(payload),
   });
 
   if (!response.ok || !response.body) {
@@ -147,6 +176,7 @@ export async function streamMenuAssistantTurn(
                 unsupported: event.unsupported,
                 confirmationRequired: event.confirmationRequired,
                 imageProposal: event.imageProposal,
+                pendingConfirmations: event.pendingConfirmations ?? [],
                 actionResults: event.actionResults,
                 verified: event.verified,
               };

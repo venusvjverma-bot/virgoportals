@@ -17,6 +17,7 @@ import { cn } from '@/lib/cn';
 import {
   confirmMenuAssistantDelete,
   fetchMenuAssistantHistory,
+  streamMenuAssistantResume,
   streamMenuAssistantTurn,
   type MenuAssistantResourceType,
   type MenuAssistantResult,
@@ -89,7 +90,9 @@ export function MenuAssistantOverlay({
   const [busy, setBusy] = useState(false);
   const [activity, setActivity] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState<PendingDelete | PendingImage | null>(null);
+  const [pendingQueue, setPendingQueue] = useState<(PendingDelete | PendingImage)[]>([]);
+  const pending = pendingQueue[0] ?? null;
+  const confirmationResultsRef = useRef<{ taskId: string; results: string[]; imageDishId?: string } | null>(null);
   const [imageBusy, setImageBusy] = useState(false);
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [openTaskList, setOpenTaskList] = useState(false);
@@ -134,7 +137,7 @@ export function MenuAssistantOverlay({
     // Resource switches replace the whole context — never mix conversations.
     setEntries([]);
     setTasks([]);
-    setPending(null);
+    setPendingQueue([]);
     setActivity(null);
     setError(null);
     setMode('normal');
@@ -190,7 +193,7 @@ export function MenuAssistantOverlay({
     }
     setInput('');
     setError(null);
-    setPending(null);
+    setPendingQueue([]);
     setBusy(true);
     setActivity('Starting…');
 
@@ -244,24 +247,60 @@ export function MenuAssistantOverlay({
     if (result.actionResults.some((a) => a.status === 'success')) {
       void onMenuChanged();
     }
-    if (result.confirmationRequired) {
-      setPending({
-        kind: 'delete',
-        dishId: result.confirmationRequired.dishId,
-        dishName: result.confirmationRequired.dishName,
-        taskId: result.taskId,
-      });
-    } else if (result.imageProposal) {
-      setPending({
-        kind: 'image',
-        dishId: result.imageProposal.dishId,
-        dishName: result.imageProposal.dishName,
-        taskId: result.taskId,
-      });
+    const queue = (result.pendingConfirmations ?? []).map((c) => ({
+      kind: c.kind,
+      dishId: c.dishId,
+      dishName: c.dishName,
+      taskId: result.taskId,
+    })) as (PendingDelete | PendingImage)[];
+    if (queue.length > 0) {
+      confirmationResultsRef.current = { taskId: result.taskId, results: [] };
+      setPendingQueue(queue);
     }
   }
 
   // --- confirmations -------------------------------------------------------
+  // Confirmations wait in a queue and are decided one by one. When the queue
+  // empties, the assistant resumes with the confirmed results and writes the
+  // next bubble itself (for example describing a just-generated image).
+  async function advanceQueue(resultLine: string, imageDishId?: string) {
+    const acc = confirmationResultsRef.current;
+    if (acc) {
+      acc.results.push(resultLine);
+      if (imageDishId) acc.imageDishId = imageDishId;
+    }
+    const rest = pendingQueue.slice(1);
+    setPendingQueue(rest);
+    if (rest.length > 0 || !acc) return;
+    confirmationResultsRef.current = null;
+    setBusy(true);
+    setActivity('Continuing…');
+    let sawBubble = false;
+    const result = await streamMenuAssistantResume(
+      { ...request, taskId: acc.taskId, results: acc.results, imageDishId: acc.imageDishId },
+      (label) => setActivity(label),
+      (reply) => {
+        sawBubble = true;
+        const bubbleId = nextEntryId();
+        setEntries((prev) => [...prev, { id: bubbleId, role: 'assistant', content: '' }]);
+        runTypewriter(bubbleId, reply);
+      }
+    );
+    setActivity(null);
+    setBusy(false);
+    if ('error' in result) {
+      setError(result.error);
+      return;
+    }
+    if (result.reply && !sawBubble) {
+      const bubbleId = nextEntryId();
+      setEntries((prev) => [...prev, { id: bubbleId, role: 'assistant', content: '' }]);
+      runTypewriter(bubbleId, result.reply);
+    }
+    setOpenTaskId(result.taskComplete ? null : result.taskId);
+    applyResultSideEffects(result);
+  }
+
   async function handleConfirmDelete() {
     if (!pending || pending.kind !== 'delete') return;
     setBusy(true);
@@ -274,11 +313,12 @@ export function MenuAssistantOverlay({
         content: `Deleted **${res.dishName}**. The menu has been updated.`,
       }]);
       await onMenuChanged();
+      setBusy(false);
+      await advanceQueue(`Deleted "${res.dishName}" after host confirmation.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not delete the dish.');
-    } finally {
-      setPending(null);
       setBusy(false);
+      await advanceQueue(`Deleting "${pending.dishName}" failed.`);
     }
   }
 
@@ -290,23 +330,32 @@ export function MenuAssistantOverlay({
     setImageBusy(false);
     if (failure) {
       setError(failure);
+      await advanceQueue(`Image generation for "${pending.dishName}" failed: ${failure}`);
     } else {
       setEntries((prev) => [...prev, {
         id: nextEntryId(),
         role: 'assistant',
         content: `Generated an image for **${pending.dishName}**. One credit was used.`,
       }]);
+      await onMenuChanged();
+      await advanceQueue(
+        `Generated an image for "${pending.dishName}" after host confirmation. One credit was used. The new image is attached.`,
+        pending.dishId
+      );
     }
-    setPending(null);
   }
 
   function handleCancelPending() {
-    setPending(null);
+    if (!pending) return;
+    const label = pending.kind === 'delete'
+      ? `Host cancelled deleting "${pending.dishName}". Nothing was deleted.`
+      : `Host cancelled generating an image for "${pending.dishName}". No credit was used.`;
     setEntries((prev) => [...prev, {
       id: nextEntryId(),
       role: 'assistant',
       content: 'No problem — nothing was changed.',
     }]);
+    void advanceQueue(label);
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -484,6 +533,9 @@ export function MenuAssistantOverlay({
                   </span>
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-ink">Delete “{pending.dishName}”?</p>
+                    {pendingQueue.length > 1 ? (
+                      <p className="mt-0.5 text-xs text-ink-muted">Step 1 of {pendingQueue.length} confirmations</p>
+                    ) : null}
                     <p className="mt-0.5 text-xs text-ink-muted">
                       This removes the dish from the menu permanently.
                     </p>
@@ -506,6 +558,9 @@ export function MenuAssistantOverlay({
                   </span>
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-ink">Generate an image for “{pending.dishName}”?</p>
+                    {pendingQueue.length > 1 ? (
+                      <p className="mt-0.5 text-xs text-ink-muted">Step 1 of {pendingQueue.length} confirmations</p>
+                    ) : null}
                     <p className="mt-0.5 text-xs text-ink-muted">
                       This uses 1 credit from your wallet.
                     </p>
