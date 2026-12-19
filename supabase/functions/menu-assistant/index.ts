@@ -1062,6 +1062,7 @@ Respond with ONLY one JSON object, no other text:
 {"reply": "<what you say to the host>", "taskComplete": <true|false>, "unsupported": <true|false>, "actions": [...]}
 
 Use "taskComplete": true only when the host's whole request has been fully resolved (all actions succeeded, or no action was needed). A clarification reply must use taskComplete: false and NO actions.
+Multi-step requests: your reply is ONE chat bubble. If the host asked for several steps and later steps depend on earlier results, do the next step now, keep that bubble short, and set "taskComplete": false. The backend executes your actions, reports the confirmed results back to you, and asks you to continue with the next bubble. Never repeat an action the backend already confirmed. Set "taskComplete": true only in the final bubble.
 Use "unsupported": true only for requests you cannot do (e.g. combos, orders, payments) and explain in reply.
 
 Supported action types (use the dish NAME as it appears in the menu; never invent IDs):
@@ -1113,6 +1114,28 @@ Rules:
         ]
       : message;
 
+    // ── Multi-step loop: one model round = one chat bubble. After actions
+    // execute, confirmed outcomes go back to the model so it can continue
+    // the host's request in the next bubble. Capped to prevent runaway
+    // rounds and credit burn; confirmation/image proposals stop the loop
+    // (host confirmation queue is a later step).
+    const MAX_ROUNDS = 3;
+    const allOutcomes: ActionOutcome[] = [];
+    const replies: string[] = [];
+    let confirmationRequired: { type: 'delete_dish'; dishId: string; dishName: string } | null = null;
+    let imageProposal: { dishId: string; dishName: string } | null = null;
+    let hardFailure = false;
+    let lastEnvelope: { reply: string; taskComplete: boolean; unsupported: boolean; actions: AssistantAction[] } | null = null;
+    let verified: { name: string; price: string; available: boolean }[] = [];
+    let conversationMessages: unknown[] = [
+      ...historyForLlm,
+      { role: 'user', content: userContent },
+    ];
+    let round = 0;
+    while (round < MAX_ROUNDS) {
+    round += 1;
+    if (round > 1) emit({ type: 'activity', label: 'Continuing with the next step' });
+
     const requestBody: Record<string, unknown> = {
       model: configRow.model,
       temperature: Number(configRow.temperature ?? 0.8),
@@ -1131,8 +1154,7 @@ Rules:
               : '') +
             `Only the dishes listed above exist. The database is the source of truth.`,
         },
-        ...historyForLlm,
-        { role: 'user', content: userContent },
+        ...conversationMessages,
       ],
     };
 
@@ -1228,7 +1250,10 @@ Rules:
       }
     }
     if (!envelope || !envelope.reply) {
-      return void emit({ type: 'result', error: 'The AI model returned a reply that could not be used. Try again.' });
+      if (replies.length === 0) {
+        return void emit({ type: 'result', error: 'The AI model returned a reply that could not be used. Try again.' });
+      }
+      break;
     }
 
     // Token accounting: usage rows, credit deduction (1 credit = 900k tokens).
@@ -1243,13 +1268,15 @@ Rules:
         await supabase.rpc('deduct_host_credit', { p_restaurant_id: restaurantId, p_credits: credits });
       }
     }
-    await supabase.from('usage_events').insert({ restaurant_id: restaurantId, kind: 'message' });
+    if (round === 1) {
+      await supabase.from('usage_events').insert({ restaurant_id: restaurantId, kind: 'message' });
+    }
 
     const scopeCol = resourceType === 'department' ? 'department_id' : 'event_id';
     const outcomes: ActionOutcome[] = [];
-    let confirmationRequired: { type: 'delete_dish'; dishId: string; dishName: string } | null = null;
-    let imageProposal: { dishId: string; dishName: string } | null = null;
-    let hardFailure = false;
+    confirmationRequired = null;
+    imageProposal = null;
+    hardFailure = false;
 
     for (const proposed of envelope.actions) {
       if (hardFailure) break;
@@ -1626,8 +1653,9 @@ Rules:
     }
 
     // ── Verify saved state from the database itself. ──
-    const touched = [...new Set(outcomes.filter((o) => o.status === 'success').map((o) => o.target))];
-    let verified: { name: string; price: string; available: boolean }[] = [];
+    allOutcomes.push(...outcomes);
+    lastEnvelope = envelope;
+    const touched = [...new Set(allOutcomes.filter((o) => o.status === 'success').map((o) => o.target))];
     if (touched.length > 0) {
       emit({ type: 'activity', label: 'Verifying saved changes' });
       const { data: verifiedRows } = await supabase
@@ -1678,8 +1706,37 @@ Rules:
       if (recError) throw recError;
     }
 
+    // One bubble per round, sent as soon as it is ready.
+    replies.push(finalReply);
+    emit({ type: 'bubble', reply: finalReply });
+
+    const shouldContinue =
+      !envelope.taskComplete &&
+      !envelope.unsupported &&
+      !hardFailure &&
+      !confirmationRequired &&
+      !imageProposal &&
+      outcomes.length > 0 &&
+      outcomes.every((o) => o.status === 'success') &&
+      round < MAX_ROUNDS;
+    if (!shouldContinue) break;
+
+    conversationMessages = [
+      ...conversationMessages,
+      { role: 'assistant', content: envelope.reply },
+      {
+        role: 'user',
+        content:
+          `--- BACKEND RESULT (confirmed) ---\n` +
+          outcomes.map((o) => `- ${o.op} — ${o.target}: ${o.status}${o.detail ? ` — ${o.detail}` : ''}`).join('\n') +
+          `\nThese actions are DONE. Do not repeat them. Continue the host's original request with the next step as a new bubble. ` +
+          `If everything the host asked for is now resolved, reply with a short final bubble, NO actions, and "taskComplete": true.`,
+      },
+    ];
+    } // end multi-step loop
+
     // ── Task completion: only when everything actually succeeded. ──
-    const taskComplete = envelope.taskComplete && !hardFailure && !confirmationRequired && outcomes.every((o) => o.status === 'success');
+    const taskComplete = (lastEnvelope?.taskComplete ?? false) && !hardFailure && !confirmationRequired && allOutcomes.every((o) => o.status === 'success');
     if (taskComplete) {
       const { data: taskMessages } = await supabase
         .from('host_chat_messages')
@@ -1704,14 +1761,14 @@ Rules:
 
     emit({
       type: 'result',
-      reply: finalReply,
+      reply: replies.join('\n\n'),
       taskId: task.id,
       taskNumber: task.task_number,
       taskComplete,
-      unsupported: envelope.unsupported,
+      unsupported: lastEnvelope?.unsupported ?? false,
       confirmationRequired,
       imageProposal,
-      actionResults: outcomes,
+      actionResults: allOutcomes,
       verified,
     });
   });
