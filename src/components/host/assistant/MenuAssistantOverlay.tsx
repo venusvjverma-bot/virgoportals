@@ -162,6 +162,15 @@ export function MenuAssistantOverlay({
     if (stickToBottomRef.current) scrollToBottom(busy ? 'auto' : 'smooth');
   }, [entries, activity, busy]);
 
+  // The confirmation handshake must never hide below the fold.
+  useEffect(() => {
+    if (pending) {
+      stickToBottomRef.current = true;
+      const timer = window.setTimeout(() => scrollToBottom('smooth'), 60);
+      return () => window.clearTimeout(timer);
+    }
+  }, [pending]);
+
   // --- typewriter ----------------------------------------------------------
   const runTypewriter = useCallback((entryId: string, fullText: string) => {
     setEntries((prev) => prev.map((e) => (
@@ -247,12 +256,30 @@ export function MenuAssistantOverlay({
     if (result.actionResults.some((a) => a.status === 'success')) {
       void onMenuChanged();
     }
-    const queue = (result.pendingConfirmations ?? []).map((c) => ({
+    let queue = (result.pendingConfirmations ?? []).map((c) => ({
       kind: c.kind,
       dishId: c.dishId,
       dishName: c.dishName,
       taskId: result.taskId,
     })) as (PendingDelete | PendingImage)[];
+    // Fallback: an older deployed backend sends only the single
+    // confirmationRequired / imageProposal fields, no queue. The handshake
+    // card must still appear.
+    if (queue.length === 0 && result.confirmationRequired) {
+      queue = [{
+        kind: 'delete',
+        dishId: result.confirmationRequired.dishId,
+        dishName: result.confirmationRequired.dishName,
+        taskId: result.taskId,
+      }];
+    } else if (queue.length === 0 && result.imageProposal) {
+      queue = [{
+        kind: 'image',
+        dishId: result.imageProposal.dishId,
+        dishName: result.imageProposal.dishName,
+        taskId: result.taskId,
+      }];
+    }
     if (queue.length > 0) {
       confirmationResultsRef.current = { taskId: result.taskId, results: [] };
       setPendingQueue(queue);
