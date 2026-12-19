@@ -195,10 +195,10 @@ export function MenuAssistantOverlay({
     setActivity('Starting…');
 
     const hostEntry: ChatEntry = { id: nextEntryId(), role: 'host', content: message };
-    const assistantId = nextEntryId();
     setEntries((prev) => [...prev, hostEntry]);
     let firstActivity = true;
     let sawActivity = false;
+    let sawBubble = false;
 
     const result = await streamMenuAssistantTurn(
       { ...request, message, taskId: openTaskId },
@@ -211,6 +211,13 @@ export function MenuAssistantOverlay({
           // Let each step paint before the label changes.
           timersRef.current.push(window.setTimeout(() => setActivity(label), 220));
         }
+      },
+      (reply) => {
+        // Multi-step turn: each backend round arrives as its own bubble.
+        sawBubble = true;
+        const bubbleId = nextEntryId();
+        setEntries((prev) => [...prev, { id: bubbleId, role: 'assistant', content: '' }]);
+        runTypewriter(bubbleId, reply);
       }
     );
     if (!sawActivity) setActivity(null);
@@ -222,7 +229,8 @@ export function MenuAssistantOverlay({
       return;
     }
 
-    if (result.reply) {
+    if (result.reply && !sawBubble) {
+      const assistantId = nextEntryId();
       setEntries((prev) => [...prev, { id: assistantId, role: 'assistant', content: '' }]);
       runTypewriter(assistantId, result.reply);
     }

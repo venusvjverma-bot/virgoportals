@@ -64,8 +64,14 @@ export interface MenuAssistantActivityEvent {
   label: string;
 }
 
+export interface MenuAssistantBubbleEvent {
+  type: 'bubble';
+  reply: string;
+}
+
 export type MenuAssistantStreamEvent =
   | MenuAssistantActivityEvent
+  | MenuAssistantBubbleEvent
   | ({ type: 'result' } & (
       | { error: string }
       | ({ reply: string } & MenuAssistantResult)
@@ -95,7 +101,8 @@ async function accessToken(): Promise<string> {
  */
 export async function streamMenuAssistantTurn(
   request: MenuAssistantRequestBase & { message: string; taskId?: string | null },
-  onActivity?: (label: string) => void
+  onActivity?: (label: string) => void,
+  onBubble?: (reply: string) => void
 ): Promise<MenuAssistantResult | { error: string }> {
   const token = await accessToken();
   const response = await fetch(functionUrl('menu-assistant'), {
@@ -128,6 +135,7 @@ export async function streamMenuAssistantTurn(
       try {
         const event = JSON.parse(line) as MenuAssistantStreamEvent;
         if (event.type === 'activity') onActivity?.(event.label);
+        else if (event.type === 'bubble') onBubble?.(event.reply);
         else if (event.type === 'result') {
           final = 'error' in event
             ? { error: event.error }
