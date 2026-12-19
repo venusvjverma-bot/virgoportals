@@ -63,7 +63,7 @@ interface PendingBasketUpdate {
 }
 
 interface ChatBasketOp {
-  action: 'add' | 'set' | 'switch' | 'remove' | 'clear';
+  action: 'add' | 'set' | 'switch' | 'remove' | 'clear' | 'addon' | 'unaddon';
   dishId?: string;
   dishName?: string;
   imageUrl?: string | null;
@@ -122,6 +122,10 @@ function buildBasketConfirmation(result: AppliedBasketResult, language: string |
     const quantity = op.action === 'remove' ? (op.quantity ?? line?.quantity ?? 1) : (line?.quantity ?? op.quantity ?? 1);
     const config = [line?.servingLabel ?? op.servingLabel, line?.variantName ?? op.variantName].filter(Boolean).join(', ');
     const label = `${quantity} × ${op.dishName ?? line?.name ?? 'Item'}${config ? ` (${config})` : ''}`;
+    if (op.action === 'addon' || op.action === 'unaddon') {
+      const names = (op.addOns ?? []).map((a) => a.name).join(', ');
+      return `✓ ${names} — ${op.action === 'addon' ? text.added : text.removed} (${op.dishName ?? line?.name ?? 'Item'}).`;
+    }
     const verb = op.action === 'add' ? text.added : op.action === 'remove' ? text.removed : text.updated;
     return `✓ ${label} — ${verb}.`;
   });
@@ -1355,6 +1359,49 @@ export function VisitorPage({ portalId, resourceId, resourceType }: VisitorPageP
         } else {
           next = next.map((item) => (item === target ? updated : item));
         }
+        changed = true;
+        opCount += 1;
+        appliedOps.push(op);
+        continue;
+      }
+      if (op.action === 'addon' || op.action === 'unaddon') {
+        const wantedIds = new Set((op.addOns ?? []).map((a) => a.id));
+        const candidates = next.filter((item) => {
+          if (item.dishId !== op.dishId || item.comboId) return false;
+          if (op.servingOptionId && (item.servingOptionId ?? null) !== op.servingOptionId) return false;
+          if (op.variantId && item.variantId !== op.variantId) return false;
+          const present = new Set((item.addOns ?? []).map((a) => a.id));
+          return op.action === 'unaddon'
+            ? [...wantedIds].every((id) => present.has(id))
+            : [...wantedIds].some((id) => !present.has(id));
+        });
+        if (candidates.length === 0) {
+          failures.push(op.action === 'unaddon'
+            ? `That add-on is not on "${op.dishName ?? 'that item'}" in your basket, so nothing was removed.`
+            : `"${op.dishName ?? 'That item'}" is not in your basket, so I could not attach the add-on.`);
+          continue;
+        }
+        if (candidates.length > 1) {
+          failures.push(`There are several "${op.dishName ?? 'matching items'}" in your basket. Which one should I update?`);
+          continue;
+        }
+        const target = candidates[0];
+        const oldAddOns: AddOnOption[] = (target.addOns ?? []).map((a) => ({ id: a.id, name: a.name, price: a.price, imageUrl: null, category: '' }));
+        const newAddOns: AddOnOption[] = op.action === 'unaddon'
+          ? oldAddOns.filter((a) => !wantedIds.has(a.id))
+          : [...oldAddOns, ...(op.addOns ?? []).filter((a) => !oldAddOns.some((o) => o.id === a.id)).map((a) => ({ id: a.id, name: a.name, price: a.price, imageUrl: null, category: '' }))];
+        const basePrice = (Number.parseFloat(target.price) || 0)
+          - (Number.parseFloat(target.variantAdditionalPrice ?? '0') || 0)
+          - oldAddOns.reduce((sum, a) => sum + (Number.parseFloat(a.price) || 0), 0);
+        const updated: BasketItem = {
+          ...target,
+          addOns: newAddOns,
+          price: unitPriceWithExtras(Math.max(0, basePrice).toFixed(2), target.variantAdditionalPrice, newAddOns),
+        };
+        const duplicate = next.find((item) => item !== target && item.dishId === updated.dishId && !item.comboId && (item.servingOptionId ?? null) === (updated.servingOptionId ?? null) && basketLineKey(item) === basketLineKey(updated));
+        next = duplicate
+          ? next.filter((item) => item !== target).map((item) => (item === duplicate ? { ...item, quantity: Math.min(99, item.quantity + target.quantity) } : item))
+          : next.map((item) => (item === target ? updated : item));
         changed = true;
         opCount += 1;
         appliedOps.push(op);
