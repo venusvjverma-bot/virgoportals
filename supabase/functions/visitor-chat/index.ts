@@ -622,6 +622,8 @@ function basketInstructions(): string {
     'After a BASKET line, do NOT claim in your reply that the basket already changed. The system verifies the real basket after your reply and shows the guest its own confirmation bubble. Keep your reply to a short acknowledgement or a helpful question without stating the change already happened.\n' +
     'You never take payments and never collect guest details (phone numbers, table or room numbers, addresses). ' +
     'Orders are placed on the checkout page, not in the chat. If a guest asks to pay, direct them there.\n\n' +
+    'TASK STATUS\n' +
+    'End every reply with exactly one line: TASK: complete when the guest request is fully handled, or TASK: incomplete when part of it still remains to be done after this reply (for example a second basket step, or waiting for a confirmation result). The system will call you again with the verified basket to continue an incomplete task, at most 3 times. Never repeat a step that is already done.\n\n' +
     'CHECKOUT OFFER\n' +
     'When the guest says they are ready to order, wants to pay, or wants to finish their order, add one final line:\n' +
     'CHECKOUT: yes\n' +
@@ -683,6 +685,7 @@ function extractDirectives(text: string): {
   headingsDirective: string | null;
   basketDirectives: string[];
   checkoutOffer: boolean;
+  taskIncomplete: boolean;
 } {
   const kept: string[] = [];
   let cardsDirective: string | null = null;
@@ -691,6 +694,7 @@ function extractDirectives(text: string): {
   let combosDirective: string | null = null;
   let headingsDirective: string | null = null;
   let checkoutDirective: string | null = null;
+  let taskDirective: string | null = null;
   const basketDirectives: string[] = [];
   for (const line of text.split('\n')) {
     const cardMatch = line.match(/^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?(?:\*\*)?CARDS(?:\*\*)?\s*:\s*(.*)$/i);
@@ -699,6 +703,7 @@ function extractDirectives(text: string): {
     const comboMatch = line.match(/^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?(?:\*\*)?COMBOS(?:\*\*)?\s*:\s*(.*)$/i);
     const headingMatch = line.match(/^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?(?:\*\*)?HEADINGS(?:\*\*)?\s*:\s*(.*)$/i);
     const basketMatch = line.match(/^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?(?:\*\*)?BASKET(?:\*\*)?\s*:\s*(.*)$/i);
+    const taskMatch = line.match(/^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?(?:\*\*)?TASK(?:\*\*)?\s*:\s*(.*)$/i);
     const checkoutMatch = line.match(/^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?(?:\*\*)?CHECKOUT(?:\*\*)?\s*:\s*(.*)$/i);
     if (cardMatch) {
       cardsDirective = cardMatch[1].replace(/\*\*/g, '').trim();
@@ -713,6 +718,8 @@ function extractDirectives(text: string): {
     } else if (basketMatch) {
       const value = basketMatch[1].replace(/\*\*/g, '').trim();
       if (value && !/^none$/i.test(value)) basketDirectives.push(value);
+    } else if (taskMatch) {
+      taskDirective = taskMatch[1].replace(/\*\*/g, '').trim();
     } else if (checkoutMatch) {
       checkoutDirective = checkoutMatch[1].replace(/\*\*/g, '').trim();
     } else {
@@ -728,6 +735,7 @@ function extractDirectives(text: string): {
     headingsDirective,
     basketDirectives: basketDirectives.slice(0, MAX_BASKET_OPS_PER_REPLY),
     checkoutOffer: checkoutDirective !== null && !/^(none|no|-)$/i.test(checkoutDirective),
+    taskIncomplete: /^incomplete/i.test(taskDirective ?? ''),
   };
 }
 
@@ -1549,6 +1557,11 @@ Deno.serve(async (req: Request) => {
     const basketItems = Array.isArray(body?.basket) ? (body.basket as BasketItemInput[]) : [];
     const history = normalizeHistory(body?.history);
     const suggestionsOnly = Boolean(body?.suggestionsOnly);
+    const resume = body?.resume && typeof body.resume === 'object' ? body.resume as { originalRequest?: unknown; results?: unknown } : null;
+    const resumeResults = Array.isArray(resume?.results) ? resume.results.filter((r): r is string => typeof r === 'string').slice(0, 10) : [];
+    const effectiveMessage = resume
+      ? `--- TASK CONTINUATION (system, verified) ---\nOriginal guest request: ${String(resume.originalRequest ?? message ?? '').slice(0, 500)}\nWhat already happened:\n${resumeResults.map((r) => `- ${r}`).join('\n') || '- (nothing yet)'}\nThe VISITOR BASKET block is the real current basket. Continue the original request from here: do the next remaining step now with BASKET lines if needed, or if everything is done, give a short closing bubble and offer checkout when the basket has items. Do not repeat completed steps and do not claim changes already happened; the system confirms them.`
+      : message;
 
     if (!restaurantId) return json({ error: 'Missing restaurant.' }, 400);
     if (!suggestionsOnly && !message) return json({ error: 'Type a question first.' }, 400);
@@ -1833,7 +1846,7 @@ Deno.serve(async (req: Request) => {
                 langReminder,
             },
             ...history,
-            { role: 'user', content: message },
+            { role: 'user', content: effectiveMessage },
           ],
     };
 
@@ -1904,7 +1917,7 @@ Deno.serve(async (req: Request) => {
     if (
       !suggestionsOnly &&
       parsed.basketDirectives.length === 0 &&
-      basketChangeRequested(message, history) &&
+      basketChangeRequested(effectiveMessage ?? '', history) &&
       (claimsSuccess || !rawReply.includes('?'))
     ) {
       const retryBody: Record<string, unknown> = {
@@ -1946,7 +1959,7 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    const { reply: prose, cardsDirective, combosDirective, followUp, suggestions, headingsDirective, basketDirectives, checkoutOffer } = parsed;
+    const { reply: prose, cardsDirective, combosDirective, followUp, suggestions, headingsDirective, basketDirectives, checkoutOffer, taskIncomplete } = parsed;
 
     const inputTokens = extractTokenCount(payload?.usage?.prompt_tokens) ?? extraUsage?.input ?? null;
     const outputTokens = extractTokenCount(payload?.usage?.completion_tokens) ?? extraUsage?.output ?? null;
@@ -1992,7 +2005,7 @@ Deno.serve(async (req: Request) => {
     const modelBasketResolution = basketDirectives.length > 0
       ? resolveBasketOps(basketDirectives, menu, optionsByDish, ingredientsByDish, variantsByDish)
       : { ops: [], notes: [] };
-    const changeRequested = basketChangeRequested(message, history);
+    const changeRequested = basketChangeRequested(effectiveMessage ?? '', history);
     const naturalUpdate = changeRequested
       ? resolveNaturalBasketUpdate(message ?? '', basketItems, menu, optionsByDish, variantsByDish, history)
       : { ops: [], notes: [] };
@@ -2032,6 +2045,7 @@ Deno.serve(async (req: Request) => {
       sectionHeadings: parseSectionHeadings(headingsDirective),
       basketOps: { ops: basketResolution.ops, notes: basketResolution.notes },
       checkoutOffer,
+      taskIncomplete,
     });
   } catch (error) {
     return json(
